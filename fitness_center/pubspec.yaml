@@ -1,0 +1,46 @@
+name: fitness_center
+description: "FitnessCenter - Gym Management System"
+publish_to: 'none'
+version: 1.48.0+1
+
+environment:
+  sdk: ^3.12.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  flutter_riverpod: ^2.4.0
+  supabase_flutter: ^2.3.0
+  mobile_scanner: ^3.5.0
+  barcode_widget: ^2.0.0
+  qr_flutter: ^4.1.0
+  fl_chart: ^0.66.0
+  file_picker: ^6.1.0
+  path_provider: ^2.1.0
+  share_plus: ^7.2.0
+  url_launcher: ^6.2.0
+  intl: ^0.19.0
+  crypto: ^3.0.0
+  hive_flutter: ^1.1.0
+  uuid: ^4.2.0
+  google_fonts: ^6.1.0
+  flutter_animate: ^4.3.0
+  shared_preferences: ^2.2.0
+  image_picker: ^1.0.0
+  permission_handler: ^11.0.0
+  connectivity_plus: ^5.0.0
+  cached_network_image: ^3.3.0
+  pdf: ^3.10.0
+  syncfusion_flutter_xlsio: ^25.1.0
+  csv: ^5.1.0
+  universal_html: ^2.2.0
+  http: ^1.6.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

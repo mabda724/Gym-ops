@@ -1,0 +1,22 @@
+# Environment files
+.env
+.env.local
+.env.production
+
+# Flutter
+.dart_tool/
+.packages
+build/
+*.iml
+.idea/
+.vscode/
+
+# macOS
+.DS_Store
+
+# Windows
+*.lnk
+Thumbs.db
+
+# Linux
+*~

@@ -1,0 +1,24 @@
+# Planning artifacts
+.planning/
+
+# Flutter (delegated to fitness_center/.gitignore)
+fitness_center/.dart_tool/
+fitness_center/.packages
+fitness_center/build/
+fitness_center/*.iml
+fitness_center/.idea/
+fitness_center/.vscode/
+fitness_center/.flutter-plugins-dependencies
+fitness_center/pubspec.lock
+
+# Environment
+.env
+.env.local
+.env.production
+fitness_center/.env
+
+# OS
+.DS_Store
+Thumbs.db
+*.lnk
+*~
