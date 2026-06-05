@@ -6,14 +6,24 @@ class EnvConfig {
 
   static String get supabaseUrl {
     const url = String.fromEnvironment(_supabaseUrlKey);
-    if (url.isNotEmpty) return url;
-    return 'https://jfxpbbwmhprxwpllcqzg.supabase.co';
+    if (url.isEmpty) {
+      throw StateError(
+        '$_supabaseUrlKey is not configured. '
+        'Build with --dart-define=$_supabaseUrlKey=https://<project>.supabase.co',
+      );
+    }
+    return url;
   }
 
   static String get supabaseAnonKey {
     const key = String.fromEnvironment(_supabaseAnonKeyKey);
-    if (key.isNotEmpty) return key;
-    return 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpmeHBiYndtaHByeHdwbGxjcXpnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAwNDc3MjAsImV4cCI6MjA5NTYyMzcyMH0.M1Ewt9A4MKiQI4BvpUZnNA8VrenfaPMJOkZPjOWtELs';
+    if (key.isEmpty) {
+      throw StateError(
+        '$_supabaseAnonKeyKey is not configured. '
+        'Build with --dart-define=$_supabaseAnonKeyKey=<anon-key>',
+      );
+    }
+    return key;
   }
 
   static bool get isProduction => kReleaseMode;
