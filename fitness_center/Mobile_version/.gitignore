@@ -1,4 +1,5 @@
 # Miscellaneous
+.playwright-mcp/
 *.class
 *.log
 *.pyc
