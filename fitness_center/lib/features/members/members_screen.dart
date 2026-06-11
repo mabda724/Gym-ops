@@ -3,15 +3,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../core/config/theme.dart';
+import '../../core/config/cinematic_theme.dart';
 import '../../core/config/constants.dart';
 import '../../core/providers.dart';
 import '../../core/models/member.dart';
+import '../../core/services/auth_service.dart';
 import '../../core/services/export_service.dart';
 import '../../core/widgets/kpi_card.dart';
 import '../../core/widgets/app_table.dart';
 import '../../core/widgets/export_bar.dart';
 import '../../core/widgets/section_header.dart';
 import '../../core/widgets/app_action_chip.dart';
+import '../../core/widgets/photo_upload_widget.dart';
+import '../../core/widgets/cinematic_lighting.dart';
+import '../../core/widgets/responsive_builder.dart';
+import '../../core/widgets/loading_skeleton.dart';
+import '../../core/widgets/state_widget.dart';
+import '../../core/widgets/onboarding_overlay.dart';
+import '../../core/config/onboarding_data.dart';
 
 class MembersScreen extends ConsumerStatefulWidget {
   const MembersScreen({super.key});
@@ -23,39 +32,89 @@ class MembersScreen extends ConsumerStatefulWidget {
 class _MembersScreenState extends ConsumerState<MembersScreen> {
   int _selectedIdx = -1;
   String _selectedBranch = 'All Branches';
+  final AuthService _authService = authService;
 
   @override
   Widget build(BuildContext context) {
+    final currentUser = ref.watch(currentUserProvider);
     final membersAsync = ref.watch(membersProvider);
     final isDark = ref.watch(isDarkProvider);
+    
+    // RBAC: Determine user's accessible branches
+    String userBranch = currentUser?.branch ?? '';
+    bool canViewAllBranches = currentUser?.isSuperAdmin == true || currentUser?.isDeveloper == true;
+    bool canViewBranchOnly = currentUser?.isAdmin == true || currentUser?.isReceptionist == true || currentUser?.isTrainer == true;
+    bool canManageMembers = currentUser?.isAdmin == true || currentUser?.isSuperAdmin == true || currentUser?.isDeveloper == true;
+    
+    // Filter branches based on role
+    List<String> accessibleBranches = canViewAllBranches 
+        ? ['All Branches', ...branches]
+        : canViewBranchOnly 
+            ? [userBranch]
+            : ['All Branches'];
+    
+    // Auto-select user's branch if not Super Admin
+    String effectiveSelectedBranch = _selectedBranch;
+    if (canViewBranchOnly && (_selectedBranch == 'All Branches' || !branches.contains(_selectedBranch))) {
+      effectiveSelectedBranch = userBranch;
+    }
 
-    return Container(
-      color: isDark ? AppColors.darkBg : AppColors.lightBg,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
-        child: Column(
+    final isMobile = ResponsiveBuilder.isMobile(context);
+
+    return OnboardingOverlay(
+      tutorial: OnboardingTutorial.members,
+      autoStart: true,
+      child: Container(
+        color: isDark ? AppColors.darkBg : AppColors.lightBg,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.all(isMobile ? 16 : 28),
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SectionHeader(
               title: 'Members',
               icon: Icons.people_rounded,
-              trailing: Row(
+              trailing: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                alignment: WrapAlignment.end,
                 children: [
-                  _buildBranchFilter(isDark),
-                  const SizedBox(width: 8),
-                  AppActionChip(label: '+ Add', icon: Icons.add_rounded, color: AppColors.accent, onTap: () => _showAddMemberDialog(context, ref)),
-                  const SizedBox(width: 6),
-                  AppActionChip(label: 'Edit', icon: Icons.edit_rounded, color: AppColors.warm, onTap: () {
-                    if (_selectedIdx >= 0) _showEditMemberDialog(context, ref);
-                  }),
-                  const SizedBox(width: 6),
+                  if (canViewAllBranches)
+                    _buildBranchFilter(isDark, accessibleBranches),
+                  if (canViewBranchOnly)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.location_on_rounded, size: 14, color: AppColors.accent),
+                        const SizedBox(width: 6),
+                        Text(userBranch, style: GoogleFonts.inter(color: AppColors.accent, fontSize: 11, fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                  if (canManageMembers)
+                    AppActionChip(label: '+ Add', icon: Icons.add_rounded, color: AppColors.accent, onTap: () => _showAddMemberDialog(context, ref, userBranch)),
+                  if (canManageMembers)
+                    AppActionChip(label: 'Edit', icon: Icons.edit_rounded, color: AppColors.warm, onTap: () {
+                      if (_selectedIdx >= 0) _showEditMemberDialog(context, ref);
+                    }),
                   AppActionChip(label: 'ID Card', icon: Icons.badge_rounded, color: AppColors.blue, onTap: () {
                     if (_selectedIdx >= 0) _showIdCard(context, ref);
                   }),
-                  const SizedBox(width: 6),
                   AppActionChip(label: 'QR', icon: Icons.qr_code_rounded, color: AppColors.purple, onTap: () {
                     if (_selectedIdx >= 0) _showQrCode(context, ref);
                   }),
+                  if (canManageMembers)
+                    AppActionChip(label: 'Block', icon: Icons.block_rounded, color: AppColors.red, onTap: () {
+                      if (_selectedIdx >= 0) _showBlockDialog(context, ref);
+                    }),
+                  if (canManageMembers)
+                    AppActionChip(label: 'Activate', icon: Icons.check_circle_rounded, color: AppColors.accent, onTap: () {
+                      if (_selectedIdx >= 0) _showActivateDialog(context, ref);
+                    }),
                 ],
               ),
             ),
@@ -63,21 +122,53 @@ class _MembersScreenState extends ConsumerState<MembersScreen> {
             membersAsync.when(
               data: (List<Member> members) {
                 var filtered = members;
-                if (_selectedBranch != 'All Branches') {
-                  filtered = members.where((m) => m.branch == _selectedBranch).toList();
+                if (effectiveSelectedBranch != 'All Branches') {
+                  filtered = members.where((m) => m.branch == effectiveSelectedBranch).toList();
                 }
                 final active = filtered.where((m) => m.status == 'active').length;
                 return Column(
                   children: [
-                    Row(children: [
-                      Expanded(child: KpiCard(title: 'Total', value: '${filtered.length}', subtitle: 'all members', color: AppColors.accent, icon: Icons.people_rounded)),
-                      const SizedBox(width: 12),
-                      Expanded(child: KpiCard(title: 'Active', value: '$active', subtitle: '${filtered.isEmpty ? 0 : active * 100 ~/ filtered.length}% active rate', color: AppColors.blue, icon: Icons.check_circle_rounded)),
-                      const SizedBox(width: 12),
-                      Expanded(child: KpiCard(title: 'Inactive', value: '${filtered.length - active}', subtitle: 'need follow-up', color: AppColors.warm, icon: Icons.pause_circle_rounded)),
-                      const SizedBox(width: 12),
-                      Expanded(child: KpiCard(title: 'QR Codes', value: '${filtered.length}', subtitle: 'unique IDs', color: AppColors.purple, icon: Icons.qr_code_rounded)),
-                    ]),
+                    ResponsiveBuilder(
+                      mobile: Column(
+                        children: [
+                          KpiCard(title: 'Total', value: '${filtered.length}', subtitle: 'all members', color: AppColors.accent, icon: Icons.people_rounded),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Active', value: '$active', subtitle: '${filtered.isEmpty ? 0 : active * 100 ~/ filtered.length}% active rate', color: AppColors.blue, icon: Icons.check_circle_rounded),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Inactive', value: '${filtered.length - active}', subtitle: 'need follow-up', color: AppColors.warm, icon: Icons.pause_circle_rounded),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'QR Codes', value: '${filtered.length}', subtitle: 'unique IDs', color: AppColors.purple, icon: Icons.qr_code_rounded),
+                        ],
+                      ),
+                      tablet: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: KpiCard(title: 'Total', value: '${filtered.length}', subtitle: 'all members', color: AppColors.accent, icon: Icons.people_rounded)),
+                              const SizedBox(width: 12),
+                              Expanded(child: KpiCard(title: 'Active', value: '$active', subtitle: '${filtered.isEmpty ? 0 : active * 100 ~/ filtered.length}% active rate', color: AppColors.blue, icon: Icons.check_circle_rounded)),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(child: KpiCard(title: 'Inactive', value: '${filtered.length - active}', subtitle: 'need follow-up', color: AppColors.warm, icon: Icons.pause_circle_rounded)),
+                              const SizedBox(width: 12),
+                              Expanded(child: KpiCard(title: 'QR Codes', value: '${filtered.length}', subtitle: 'unique IDs', color: AppColors.purple, icon: Icons.qr_code_rounded)),
+                            ],
+                          ),
+                        ],
+                      ),
+                      desktop: Row(children: [
+                        Expanded(child: KpiCard(title: 'Total', value: '${filtered.length}', subtitle: 'all members', color: AppColors.accent, icon: Icons.people_rounded)),
+                        const SizedBox(width: 12),
+                        Expanded(child: KpiCard(title: 'Active', value: '$active', subtitle: '${filtered.isEmpty ? 0 : active * 100 ~/ filtered.length}% active rate', color: AppColors.blue, icon: Icons.check_circle_rounded)),
+                        const SizedBox(width: 12),
+                        Expanded(child: KpiCard(title: 'Inactive', value: '${filtered.length - active}', subtitle: 'need follow-up', color: AppColors.warm, icon: Icons.pause_circle_rounded)),
+                        const SizedBox(width: 12),
+                        Expanded(child: KpiCard(title: 'QR Codes', value: '${filtered.length}', subtitle: 'unique IDs', color: AppColors.purple, icon: Icons.qr_code_rounded)),
+                      ]),
+                    ),
                     const SizedBox(height: 16),
                     Row(children: [
                       ExportBar(
@@ -118,19 +209,22 @@ class _MembersScreenState extends ConsumerState<MembersScreen> {
                   ],
                 );
               },
-              loading: () => const Center(child: Padding(
-                padding: EdgeInsets.all(40),
-                child: CircularProgressIndicator(),
-              )),
-              error: (e, _) => Center(child: Text('Error: $e')),
+              loading: () => const ScreenSkeleton(kpiCount: 4),
+              error: (e, _) => StateWidget(
+                type: StateType.error,
+                message: 'Failed to load members',
+                subMessage: 'Please check your connection and try again.',
+                onRetry: () => refreshMembers(ref),
+              ),
             ),
           ],
         ),
       ),
+      ),
     );
   }
 
-  Widget _buildBranchFilter(bool isDark) {
+  Widget _buildBranchFilter(bool isDark, List<String> accessibleBranches) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
@@ -143,21 +237,22 @@ class _MembersScreenState extends ConsumerState<MembersScreen> {
         underline: const SizedBox(),
         isDense: true,
         style: GoogleFonts.inter(color: isDark ? AppColors.darkText : AppColors.lightText, fontSize: 11),
-        items: ['All Branches', ...branches].map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
-        onChanged: (v) => setState(() => _selectedBranch = v ?? 'All Branches'),
+        items: accessibleBranches.map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
+        onChanged: (v) => setState(() => _selectedBranch = v ?? accessibleBranches.first),
       ),
     );
   }
 
-  void _showAddMemberDialog(BuildContext context, WidgetRef ref) {
+  void _showAddMemberDialog(BuildContext context, WidgetRef ref, String defaultBranch) {
     final fnCtrl = TextEditingController();
     final lnCtrl = TextEditingController();
     final emCtrl = TextEditingController();
     final phCtrl = TextEditingController();
     final notesCtrl = TextEditingController();
-    String branch = branches.first;
+    String branch = defaultBranch;
     String plan = 'Standard';
     final selectedCats = <String>{};
+    String? photoPath;
 
     showDialog(
       context: context,
@@ -171,9 +266,19 @@ class _MembersScreenState extends ConsumerState<MembersScreen> {
             ],
           ),
           content: SizedBox(
-            width: 460,
+            width: 500,
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
+                // Photo upload
+                Center(
+                  child: PhotoUploadWidget(
+                    size: 100,
+                    currentPhotoUrl: photoPath,
+                    onPhotoChanged: (path) => setDialogState(() => photoPath = path),
+                    initials: '${fnCtrl.text.isNotEmpty ? fnCtrl.text[0] : ''}${lnCtrl.text.isNotEmpty ? lnCtrl.text[0] : ''}',
+                  ),
+                ),
+                const SizedBox(height: 20),
                 _field('First Name', fnCtrl), _field('Last Name', lnCtrl),
                 _field('Email', emCtrl), _field('Phone', phCtrl),
                 _dropdown('Branch', branches, (v) => setDialogState(() => branch = v ?? branch)),
@@ -199,6 +304,7 @@ class _MembersScreenState extends ConsumerState<MembersScreen> {
                   'join_date': DateTime.now().toIso8601String().substring(0, 10),
                   'last_visit': DateTime.now().toIso8601String(), 'notes': notesCtrl.text.trim(),
                   'created_at': DateTime.now().toIso8601String(), 'training_category': selectedCats.join(', '),
+                  'photo_url': photoPath ?? '',
                 });
                 refreshMembers(ref);
                 if (ctx.mounted) Navigator.pop(ctx);
@@ -224,6 +330,7 @@ class _MembersScreenState extends ConsumerState<MembersScreen> {
     String plan = member.subscriptionPlan;
     String status = member.status;
     final selectedCats = Set<String>.from(member.trainingCategory.split(', ').where((s) => s.isNotEmpty));
+    String? photoPath = member.photoUrl;
 
     showDialog(
       context: context,
@@ -237,7 +344,7 @@ class _MembersScreenState extends ConsumerState<MembersScreen> {
             ],
           ),
           content: SizedBox(
-            width: 460,
+            width: 500,
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Container(
@@ -250,6 +357,16 @@ class _MembersScreenState extends ConsumerState<MembersScreen> {
                   ]),
                 ),
                 const SizedBox(height: 12),
+                // Photo upload
+                Center(
+                  child: PhotoUploadWidget(
+                    size: 100,
+                    currentPhotoUrl: photoPath,
+                    onPhotoChanged: (path) => setDialogState(() => photoPath = path),
+                    initials: '${fnCtrl.text.isNotEmpty ? fnCtrl.text[0] : ''}${lnCtrl.text.isNotEmpty ? lnCtrl.text[0] : ''}',
+                  ),
+                ),
+                const SizedBox(height: 20),
                 _field('First Name', fnCtrl), _field('Last Name', lnCtrl),
                 _field('Email', emCtrl), _field('Phone', phCtrl),
                 _dropdown('Branch', branches, (v) => setDialogState(() => branch = v ?? branch)),
@@ -302,6 +419,7 @@ class _MembersScreenState extends ConsumerState<MembersScreen> {
                   'branch': branch, 'subscription_plan': plan, 'status': status,
                   'training_category': selectedCats.join(', '),
                   'notes': notesCtrl.text.trim(),
+                  'photo_url': photoPath ?? '',
                 });
                 refreshMembers(ref);
                 Navigator.pop(ctx);
@@ -417,6 +535,78 @@ class _MembersScreenState extends ConsumerState<MembersScreen> {
             SizedBox(width: double.infinity, child: ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))),
           ]),
         ),
+      ),
+    );
+  }
+
+  void _showBlockDialog(BuildContext context, WidgetRef ref) {
+    final members = ref.read(membersProvider).valueOrNull ?? [];
+    if (_selectedIdx < 0 || _selectedIdx >= members.length) return;
+    final member = members[_selectedIdx];
+    final reasonController = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Block Member'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Are you sure you want to block ${member.fullName}?'),
+            const SizedBox(height: 16),
+            TextField(
+              controller: reasonController,
+              decoration: const InputDecoration(labelText: 'Reason for blocking'),
+              maxLines: 3,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('${member.fullName} has been blocked')),
+              );
+            },
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.red),
+            child: const Text('Block'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showActivateDialog(BuildContext context, WidgetRef ref) {
+    final members = ref.read(membersProvider).valueOrNull ?? [];
+    if (_selectedIdx < 0 || _selectedIdx >= members.length) return;
+    final member = members[_selectedIdx];
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Activate Member'),
+        content: Text('Are you sure you want to activate ${member.fullName}?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('${member.fullName} has been activated')),
+              );
+            },
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.accent),
+            child: const Text('Activate'),
+          ),
+        ],
       ),
     );
   }

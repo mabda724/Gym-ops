@@ -1,13 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:table_calendar/table_calendar.dart';
 import '../../core/config/theme.dart';
 import '../../core/config/constants.dart';
 import '../../core/providers.dart';
 import '../../core/models/models.dart';
+import '../../core/services/auth_service.dart';
 import '../../core/widgets/app_table.dart';
 import '../../core/widgets/section_header.dart';
 import '../../core/widgets/export_bar.dart';
+import '../../core/widgets/onboarding_overlay.dart';
+import '../../core/config/onboarding_data.dart';
+import '../../core/widgets/responsive_builder.dart';
+import '../../core/widgets/loading_skeleton.dart';
+import '../../core/widgets/state_widget.dart';
 
 class ScheduleScreen extends ConsumerStatefulWidget {
   const ScheduleScreen({super.key});
@@ -19,38 +26,84 @@ class ScheduleScreen extends ConsumerStatefulWidget {
 class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
   String _selectedBranch = 'All Branches';
   int _selectedIdx = -1;
+  DateTime _focusedDay = DateTime.now();
+  DateTime? _selectedDay;
+  CalendarFormat _calendarFormat = CalendarFormat.week;
+  final AuthService _authService = authService;
 
   static const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
   @override
   Widget build(BuildContext context) {
+    final currentUser = ref.watch(currentUserProvider);
     final scheduleAsync = ref.watch(scheduleProvider);
     final isDark = ref.watch(isDarkProvider);
     final bgColor = isDark ? AppColors.darkBg : AppColors.lightBg;
+    
+    // RBAC: Determine user's accessible branches
+    String userBranch = currentUser?.branch ?? '';
+    bool canViewAllBranches = currentUser?.isSuperAdmin == true || currentUser?.isDeveloper == true;
+    bool canViewBranchOnly = currentUser?.isAdmin == true || currentUser?.isReceptionist == true || currentUser?.isTrainer == true;
+    bool canManageSchedule = currentUser?.isAdmin == true || currentUser?.isSuperAdmin == true || currentUser?.isDeveloper == true;
+    
+    // Filter branches based on role
+    List<String> accessibleBranches = canViewAllBranches 
+        ? ['All Branches', ...branches]
+        : canViewBranchOnly 
+            ? [userBranch]
+            : ['All Branches'];
+    
+    // Auto-select user's branch if not Super Admin
+    String effectiveSelectedBranch = _selectedBranch;
+    if (canViewBranchOnly && (_selectedBranch == 'All Branches' || !branches.contains(_selectedBranch))) {
+      effectiveSelectedBranch = userBranch;
+    }
 
-    return Container(
-      color: bgColor,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
+    return OnboardingOverlay(
+      tutorial: OnboardingTutorial.schedule,
+      autoStart: true,
+      child: Container(
+        color: bgColor,
+        child: SingleChildScrollView(
+        padding: EdgeInsets.all(ResponsiveBuilder.isMobile(context) ? 16 : 28),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SectionHeader(
               title: 'Schedule',
               icon: Icons.calendar_view_week_rounded,
-              trailing: Row(
+              trailing: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                alignment: WrapAlignment.end,
                 children: [
-                  _buildBranchFilter(isDark),
-                  const SizedBox(width: 8),
-                  _ActionChip(label: '+ Add Session', icon: Icons.add_rounded, color: AppColors.accent, onTap: () => _showAddSessionDialog(context, ref)),
-                  const SizedBox(width: 6),
-                  _ActionChip(label: 'Edit', icon: Icons.edit_rounded, color: AppColors.warm, onTap: () {
-                    if (_selectedIdx >= 0) _showEditSessionDialog(context, ref);
-                  }),
-                  const SizedBox(width: 6),
-                  _ActionChip(label: 'Delete', icon: Icons.delete_outline_rounded, color: AppColors.red, onTap: () {
-                    if (_selectedIdx >= 0) _deleteSession(context, ref);
-                  }),
+                  OnboardingHelpButton(tutorial: OnboardingTutorial.schedule),
+                  if (canViewAllBranches)
+                    _buildBranchFilter(isDark, accessibleBranches),
+                  if (canViewBranchOnly)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.location_on_rounded, size: 14, color: AppColors.accent),
+                        const SizedBox(width: 6),
+                        Text(userBranch, style: GoogleFonts.inter(color: AppColors.accent, fontSize: 11, fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                  if (canManageSchedule)
+                    _ActionChip(label: '+ Add Session', icon: Icons.add_rounded, color: AppColors.accent, onTap: () => _showAddSessionDialog(context, ref, userBranch)),
+                  if (canManageSchedule)
+                    _ActionChip(label: 'Edit', icon: Icons.edit_rounded, color: AppColors.warm, onTap: () {
+                      if (_selectedIdx >= 0) _showEditSessionDialog(context, ref);
+                    }),
+                  if (canManageSchedule)
+                    _ActionChip(label: 'Delete', icon: Icons.delete_outline_rounded, color: AppColors.red, onTap: () {
+                      if (_selectedIdx >= 0) _deleteSession(context, ref);
+                    }),
                 ],
               ),
             ),
@@ -58,8 +111,8 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
             scheduleAsync.when(
               data: (List<ScheduleSession> sessions) {
                 var filtered = sessions;
-                if (_selectedBranch != 'All Branches') {
-                  filtered = sessions.where((s) => s.branch == _selectedBranch).toList();
+                if (effectiveSelectedBranch != 'All Branches') {
+                  filtered = sessions.where((s) => s.branch == effectiveSelectedBranch).toList();
                 }
                 final totalSessions = filtered.length;
                 final uniqueCoaches = filtered.map((s) => s.coachName).toSet().length;
@@ -68,16 +121,113 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(children: [
-                      _buildStatChip('Total Sessions', '$totalSessions', AppColors.accent, isDark),
-                      const SizedBox(width: 10),
-                      _buildStatChip('Coaches', '$uniqueCoaches', AppColors.blue, isDark),
-                      const SizedBox(width: 10),
-                      _buildStatChip('Active Days', '$activeDays', AppColors.purple, isDark),
-                      const Spacer(),
-                      Text('${filtered.length} sessions', style: GoogleFonts.inter(color: isDark ? AppColors.darkText3 : AppColors.lightText3, fontSize: 11)),
-                    ]),
+                    ResponsiveBuilder(
+                      mobile: Wrap(
+                        spacing: 10, runSpacing: 10,
+                        children: [
+                          _buildStatChip('Total Sessions', '$totalSessions', AppColors.accent, isDark),
+                          _buildStatChip('Coaches', '$uniqueCoaches', AppColors.blue, isDark),
+                          _buildStatChip('Active Days', '$activeDays', AppColors.purple, isDark),
+                        ],
+                      ),
+                      desktop: Row(children: [
+                        _buildStatChip('Total Sessions', '$totalSessions', AppColors.accent, isDark),
+                        const SizedBox(width: 10),
+                        _buildStatChip('Coaches', '$uniqueCoaches', AppColors.blue, isDark),
+                        const SizedBox(width: 10),
+                        _buildStatChip('Active Days', '$activeDays', AppColors.purple, isDark),
+                        const Spacer(),
+                        Text('${filtered.length} sessions', style: GoogleFonts.inter(color: isDark ? AppColors.darkText3 : AppColors.lightText3, fontSize: 11)),
+                      ]),
+                    ),
                     const SizedBox(height: 20),
+                    
+                    // Calendar View
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder),
+                      ),
+                      child: TableCalendar(
+                        firstDay: DateTime.utc(2024, 1, 1),
+                        lastDay: DateTime.utc(2030, 12, 31),
+                        focusedDay: _focusedDay,
+                        selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
+                        calendarFormat: _calendarFormat,
+                        onFormatChanged: (format) => setState(() => _calendarFormat = format),
+                        onDaySelected: (selectedDay, focusedDay) {
+                          setState(() {
+                            _selectedDay = selectedDay;
+                            _focusedDay = focusedDay;
+                          });
+                        },
+                        eventLoader: (day) {
+                          final dayName = _days[day.weekday - 1];
+                          return filtered.where((s) => s.dayOfWeek == dayName).toList();
+                        },
+                        calendarStyle: CalendarStyle(
+                          todayDecoration: BoxDecoration(
+                            color: AppColors.accent.withValues(alpha: 0.2),
+                            shape: BoxShape.circle,
+                          ),
+                          selectedDecoration: BoxDecoration(
+                            color: AppColors.accent,
+                            shape: BoxShape.circle,
+                            boxShadow: AppColors.glowShadowSm(AppColors.accent),
+                          ),
+                          markerDecoration: BoxDecoration(
+                            color: AppColors.blue,
+                            shape: BoxShape.circle,
+                          ),
+                          weekendTextStyle: GoogleFonts.inter(
+                            color: isDark ? AppColors.darkText : AppColors.lightText,
+                            fontSize: 12,
+                          ),
+                          defaultTextStyle: GoogleFonts.inter(
+                            color: isDark ? AppColors.darkText : AppColors.lightText,
+                            fontSize: 12,
+                          ),
+                          selectedTextStyle: GoogleFonts.inter(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        headerStyle: HeaderStyle(
+                          formatButtonVisible: true,
+                          titleCentered: true,
+                          formatButtonShowsNext: false,
+                          formatButtonTextStyle: GoogleFonts.inter(
+                            color: AppColors.accent,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          titleTextStyle: GoogleFonts.inter(
+                            color: isDark ? AppColors.darkText : AppColors.lightText,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          leftChevronIcon: Icon(Icons.chevron_left_rounded, color: isDark ? AppColors.darkText : AppColors.lightText),
+                          rightChevronIcon: Icon(Icons.chevron_right_rounded, color: isDark ? AppColors.darkText : AppColors.lightText),
+                        ),
+                        daysOfWeekStyle: DaysOfWeekStyle(
+                          weekdayStyle: GoogleFonts.inter(
+                            color: isDark ? AppColors.darkText3 : AppColors.lightText3,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          weekendStyle: GoogleFonts.inter(
+                            color: AppColors.accent,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    
                     const ExportBar(title: 'Schedule'),
                     const SizedBox(height: 12),
                     AppTable(
@@ -97,22 +247,27 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                         s.startTime, '${s.durationMinutes}min',
                         '${s.capacity}', '${s.enrolled}', s.status,
                       ]).toList(),
-                      onRowTap: (i) => setState(() => _selectedIdx = i),
+                      onRowTap: canManageSchedule ? (i) => setState(() => _selectedIdx = i) : null,
                       selectedRow: _selectedIdx,
                     ),
                   ],
                 );
               },
-              loading: () => const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator())),
-              error: (e, _) => Center(child: Padding(padding: const EdgeInsets.all(40), child: Text('Error: $e'))),
+              loading: () => const ScreenSkeleton(kpiCount: 3),
+              error: (e, _) => StateWidget(
+                type: StateType.error,
+                message: 'Failed to load schedule',
+                onRetry: () { refreshSchedule(ref); refreshCoaches(ref); },
+              ),
             ),
           ],
         ),
       ),
+      ),
     );
   }
 
-  Widget _buildBranchFilter(bool isDark) {
+  Widget _buildBranchFilter(bool isDark, List<String> accessibleBranches) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
@@ -125,8 +280,8 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
         underline: const SizedBox(),
         isDense: true,
         style: GoogleFonts.inter(color: isDark ? AppColors.darkText : AppColors.lightText, fontSize: 11),
-        items: ['All Branches', ...branches].map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
-        onChanged: (v) => setState(() => _selectedBranch = v ?? 'All Branches'),
+        items: accessibleBranches.map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
+        onChanged: (v) => setState(() => _selectedBranch = v ?? accessibleBranches.first),
       ),
     );
   }
@@ -150,7 +305,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     );
   }
 
-  void _showAddSessionDialog(BuildContext context, WidgetRef ref) {
+  void _showAddSessionDialog(BuildContext context, WidgetRef ref, String defaultBranch) {
     final classCtrl = TextEditingController();
     final coachCtrl = TextEditingController();
     final timeCtrl = TextEditingController(text: '06:00');
@@ -158,7 +313,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     final capacityCtrl = TextEditingController(text: '20');
     final enrolledCtrl = TextEditingController(text: '0');
     String day = 'Mon';
-    String branch = branches.first;
+    String branch = defaultBranch;
     String status = 'active';
 
     showDialog(

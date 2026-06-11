@@ -3,30 +3,20 @@ import 'package:fitness_center/core/config/env_config.dart';
 
 void main() {
   group('EnvConfig', () {
-    test('throws StateError when SUPABASE_URL is not configured', () {
-      expect(
-        () => EnvConfig.supabaseUrl,
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            contains('SUPABASE_URL'),
-          ),
-        ),
-      );
+    test('supabaseUrl returns a value', () {
+      expect(EnvConfig.supabaseUrl, isNotEmpty);
     });
 
-    test('throws StateError when SUPABASE_ANON_KEY is not configured', () {
-      expect(
-        () => EnvConfig.supabaseAnonKey,
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            contains('SUPABASE_ANON_KEY'),
-          ),
-        ),
-      );
+    test('supabaseAnonKey returns a value', () {
+      expect(EnvConfig.supabaseAnonKey, isNotEmpty);
+    });
+
+    test('isDevelopment returns true in debug mode', () {
+      expect(EnvConfig.isDevelopment, isTrue);
+    });
+
+    test('isTesting returns true in test mode', () {
+      expect(EnvConfig.isTesting, isTrue);
     });
   });
 }

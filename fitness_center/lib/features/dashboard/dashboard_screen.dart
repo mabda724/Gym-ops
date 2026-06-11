@@ -3,21 +3,30 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../../core/config/theme.dart';
+import '../../core/config/cinematic_theme.dart';
 import '../../core/config/constants.dart';
 import '../../core/providers.dart';
 import '../../core/models/member.dart';
 import '../../core/models/purchase.dart';
+import '../../core/services/auth_service.dart';
 import '../../core/services/export_service.dart';
 import '../../core/widgets/kpi_card.dart';
 import '../../core/widgets/app_table.dart';
 import '../../core/widgets/section_header.dart';
 import '../../core/widgets/export_bar.dart';
+import '../../core/widgets/cinematic_lighting.dart';
+import '../../core/widgets/loading_skeleton.dart';
+import '../../core/widgets/state_widget.dart';
+import '../../core/widgets/responsive_builder.dart';
+import '../../core/widgets/onboarding_overlay.dart';
+import '../../core/config/onboarding_data.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final currentUser = ref.watch(currentUserProvider);
     final membersAsync = ref.watch(membersProvider);
     final purchasesAsync = ref.watch(purchasesProvider);
     final coachesAsync = ref.watch(coachesProvider);
@@ -26,138 +35,228 @@ class DashboardScreen extends ConsumerWidget {
     final selectedBranch = ref.watch(selectedBranchProvider);
     final screenW = MediaQuery.of(context).size.width;
     final isCompact = screenW < 900;
+    
+    // RBAC: Determine user's accessible branches
+    String userBranch = currentUser?.branch ?? '';
+    bool canViewAllBranches = currentUser?.isSuperAdmin == true || currentUser?.isDeveloper == true;
+    bool canViewBranchOnly = currentUser?.isAdmin == true || currentUser?.isReceptionist == true || currentUser?.isTrainer == true;
+    
+    // Filter branches based on role
+    List<String> accessibleBranches = canViewAllBranches 
+        ? ['All Branches', ...branches]
+        : canViewBranchOnly 
+            ? [userBranch]
+            : ['All Branches'];
+    
+    // Auto-select user's branch if not Super Admin
+    String effectiveSelectedBranch = selectedBranch;
+    if (canViewBranchOnly && (selectedBranch == 'All Branches' || !branches.contains(selectedBranch))) {
+      effectiveSelectedBranch = userBranch;
+    }
 
-    return Container(
-      color: isDark ? AppColors.darkBg : AppColors.lightBg,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SectionHeader(
-              title: 'Dashboard',
-              icon: Icons.dashboard_rounded,
-              trailing: Row(children: [
-                _BranchFilter(selectedBranch: selectedBranch, ref: ref),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: AppColors.accent.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
-                  ),
-                  child: Row(children: [
-                    Container(width: 6, height: 6, decoration: BoxDecoration(color: AppColors.accent, borderRadius: BorderRadius.circular(3))),
-                    const SizedBox(width: 6),
-                    Text('LIVE', style: GoogleFonts.inter(color: AppColors.accent, fontSize: 10, fontWeight: FontWeight.w700)),
-                  ]),
-                ),
-              ]),
-            ),
-            const SizedBox(height: 24),
-            membersAsync.when(
-              data: (List<Member> members) {
-                final purchases = purchasesAsync.valueOrNull ?? [];
-                final coaches = coachesAsync.valueOrNull ?? [];
-                final license = licenseAsync.valueOrNull;
+    final isMobile = ResponsiveBuilder.isMobile(context);
 
-                final filteredMembers = selectedBranch == 'All Branches'
-                    ? members
-                    : members.where((m) => m.branch == selectedBranch).toList();
-                final filteredPurchases = selectedBranch == 'All Branches'
-                    ? purchases
-                    : purchases.where((p) => p.branch == selectedBranch).toList();
-
-                final active = filteredMembers.where((m) => m.status == 'active').length;
-                final revenue = filteredPurchases.fold<double>(0, (sum, p) => sum + p.amount);
-
-                return Column(
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(child: KpiCard(title: 'Active Members', value: '$active', subtitle: 'of ${filteredMembers.length} total', color: AppColors.accent, icon: Icons.people_rounded)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'Coaches', value: '${coaches.length}', subtitle: '${branches.length} branches', color: AppColors.blue, icon: Icons.school_rounded)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'Revenue', value: 'G\$${_fmt(revenue)}', subtitle: '${filteredPurchases.length} transactions', color: AppColors.purple, icon: Icons.trending_up_rounded)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'License', value: license != null ? 'Active' : 'None', subtitle: license?.licenseType ?? 'No license', color: license != null ? AppColors.warm : AppColors.red, icon: Icons.verified_rounded)),
-                      ],
-                    ),
-                    const SizedBox(height: 24),
-
-                    // Charts row
-                    if (isCompact) ...[
-                      _RevenueChart(purchases: filteredPurchases, isDark: isDark),
-                      const SizedBox(height: 16),
-                      _BranchChart(members: filteredMembers, isDark: isDark),
-                    ] else
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(flex: 3, child: _RevenueChart(purchases: filteredPurchases, isDark: isDark)),
-                          const SizedBox(width: 16),
-                          Expanded(flex: 2, child: _BranchChart(members: filteredMembers, isDark: isDark)),
-                        ],
-                      ),
-
-                    const SizedBox(height: 16),
-
-                    if (isCompact) ...[
-                      _MemberStatusChart(members: filteredMembers, isDark: isDark),
-                      const SizedBox(height: 16),
-                      _TopCategoriesChart(purchases: filteredPurchases, isDark: isDark),
-                    ] else
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(flex: 2, child: _MemberStatusChart(members: filteredMembers, isDark: isDark)),
-                          const SizedBox(width: 16),
-                          Expanded(flex: 3, child: _TopCategoriesChart(purchases: filteredPurchases, isDark: isDark)),
-                        ],
-                      ),
-                  ],
-                );
-              },
-              loading: () => const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator())),
-              error: (e, _) => Center(child: Text('Error: $e')),
-            ),
-            const SizedBox(height: 28),
-            Row(
+    return OnboardingOverlay(
+      tutorial: OnboardingTutorial.dashboard,
+      autoStart: true,
+      child: CinematicLighting(
+        primaryColor: CinematicColors.neonCyan,
+        secondaryColor: CinematicColors.neonPurple,
+        enableParticles: false,
+        enableOrbLighting: false,
+        child: Container(
+          color: isDark ? CinematicColors.cinematicBg : CinematicColors.cinematicLightBg,
+          child: SingleChildScrollView(
+            padding: EdgeInsets.all(isMobile ? 16 : 32),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: SectionHeader(
-                    title: 'Recent Purchases',
-                    icon: Icons.shopping_bag_rounded,
-                    trailing: Text('Last 8 transactions', style: GoogleFonts.inter(color: isDark ? AppColors.darkText3 : AppColors.lightText3, fontSize: 11)),
+                SectionHeader(
+                  title: 'Dashboard',
+                  icon: Icons.dashboard_rounded,
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const OnboardingHelpButton(tutorial: OnboardingTutorial.dashboard),
+                  if (canViewAllBranches)
+                    _BranchFilter(selectedBranch: effectiveSelectedBranch, branches: accessibleBranches, ref: ref),
+                  if (canViewBranchOnly)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: CinematicColors.neonPurple.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: CinematicColors.neonPurple.withValues(alpha: 0.3)),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.location_on_rounded, size: 14, color: CinematicColors.neonPurple),
+                        const SizedBox(width: 6),
+                        Text(userBranch, style: GoogleFonts.outfit(color: CinematicColors.neonPurple, fontSize: 11, fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                  const SizedBox(width: 12),
+                  GlassmorphismContainer(
+                    opacity: 0.1,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Container(width: 8, height: 8, decoration: BoxDecoration(color: CinematicColors.neonCyan, borderRadius: BorderRadius.circular(4), boxShadow: CinematicColors.neonGlowSm(CinematicColors.neonCyan))),
+                      const SizedBox(width: 8),
+                      Text('LIVE', style: GoogleFonts.outfit(color: CinematicColors.neonCyan, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
+                    ]),
                   ),
+                ]),
+              ),
+              const SizedBox(height: 28),
+              membersAsync.when(
+                data: (List<Member> members) {
+                  final purchases = purchasesAsync.valueOrNull ?? [];
+                  final coaches = coachesAsync.valueOrNull ?? [];
+                  final license = licenseAsync.valueOrNull;
+
+                  final filteredMembers = effectiveSelectedBranch == 'All Branches'
+                      ? members
+                      : members.where((m) => m.branch == effectiveSelectedBranch).toList();
+                  final filteredPurchases = effectiveSelectedBranch == 'All Branches'
+                      ? purchases
+                      : purchases.where((p) => p.branch == effectiveSelectedBranch).toList();
+
+                  final active = filteredMembers.where((m) => m.status == 'active').length;
+                  final revenue = filteredPurchases.fold<double>(0, (sum, p) => sum + p.amount);
+
+                  return Column(
+                    children: [
+                      ResponsiveBuilder(
+                        mobile: Column(
+                          children: [
+                            KpiCard(title: 'Active Members', value: '$active', subtitle: 'of ${filteredMembers.length} total', color: CinematicColors.neonCyan, icon: Icons.people_rounded),
+                            const SizedBox(height: 12),
+                            KpiCard(title: 'Coaches', value: '${coaches.length}', subtitle: '${branches.length} branches', color: CinematicColors.neonBlue, icon: Icons.school_rounded),
+                            const SizedBox(height: 12),
+                            KpiCard(title: 'Revenue', value: 'G\$${_fmt(revenue)}', subtitle: '${filteredPurchases.length} transactions', color: CinematicColors.neonPurple, icon: Icons.trending_up_rounded),
+                            const SizedBox(height: 12),
+                            KpiCard(title: 'License', value: license != null ? 'Active' : 'None', subtitle: license?.licenseType ?? 'No license', color: license != null ? CinematicColors.neonOrange : CinematicColors.neonPink, icon: Icons.verified_rounded),
+                          ],
+                        ),
+                        tablet: Column(
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(child: KpiCard(title: 'Active Members', value: '$active', subtitle: 'of ${filteredMembers.length} total', color: CinematicColors.neonCyan, icon: Icons.people_rounded)),
+                                const SizedBox(width: 12),
+                                Expanded(child: KpiCard(title: 'Coaches', value: '${coaches.length}', subtitle: '${branches.length} branches', color: CinematicColors.neonBlue, icon: Icons.school_rounded)),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [
+                                Expanded(child: KpiCard(title: 'Revenue', value: 'G\$${_fmt(revenue)}', subtitle: '${filteredPurchases.length} transactions', color: CinematicColors.neonPurple, icon: Icons.trending_up_rounded)),
+                                const SizedBox(width: 12),
+                                Expanded(child: KpiCard(title: 'License', value: license != null ? 'Active' : 'None', subtitle: license?.licenseType ?? 'No license', color: license != null ? CinematicColors.neonOrange : CinematicColors.neonPink, icon: Icons.verified_rounded)),
+                              ],
+                            ),
+                          ],
+                        ),
+                        desktop: Row(
+                          children: [
+                            Expanded(child: KpiCard(title: 'Active Members', value: '$active', subtitle: 'of ${filteredMembers.length} total', color: CinematicColors.neonCyan, icon: Icons.people_rounded)),
+                            const SizedBox(width: 16),
+                            Expanded(child: KpiCard(title: 'Coaches', value: '${coaches.length}', subtitle: '${branches.length} branches', color: CinematicColors.neonBlue, icon: Icons.school_rounded)),
+                            const SizedBox(width: 16),
+                            Expanded(child: KpiCard(title: 'Revenue', value: 'G\$${_fmt(revenue)}', subtitle: '${filteredPurchases.length} transactions', color: CinematicColors.neonPurple, icon: Icons.trending_up_rounded)),
+                            const SizedBox(width: 16),
+                            Expanded(child: KpiCard(title: 'License', value: license != null ? 'Active' : 'None', subtitle: license?.licenseType ?? 'No license', color: license != null ? CinematicColors.neonOrange : CinematicColors.neonPink, icon: Icons.verified_rounded)),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 32),
+
+                      // Charts row
+                      if (isCompact) ...[
+                        _RevenueChart(purchases: filteredPurchases, isDark: isDark),
+                        const SizedBox(height: 24),
+                        _BranchChart(members: filteredMembers, isDark: isDark),
+                      ] else
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(flex: 3, child: _RevenueChart(purchases: filteredPurchases, isDark: isDark)),
+                            const SizedBox(width: 24),
+                            Expanded(flex: 2, child: _BranchChart(members: filteredMembers, isDark: isDark)),
+                          ],
+                        ),
+
+                      const SizedBox(height: 24),
+
+                      if (isCompact) ...[
+                        _MemberStatusChart(members: filteredMembers, isDark: isDark),
+                        const SizedBox(height: 24),
+                        _TopCategoriesChart(purchases: filteredPurchases, isDark: isDark),
+                      ] else
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(flex: 2, child: _MemberStatusChart(members: filteredMembers, isDark: isDark)),
+                            const SizedBox(width: 24),
+                            Expanded(flex: 3, child: _TopCategoriesChart(purchases: filteredPurchases, isDark: isDark)),
+                          ],
+                        ),
+                    ],
+                  );
+                },
+                loading: () => const ScreenSkeleton(kpiCount: 4),
+                error: (e, _) => StateWidget(
+                  type: StateType.error,
+                  message: 'Failed to load dashboard data',
+                  subMessage: 'Please check your connection and try again.',
+                  onRetry: () {
+                    refreshMembers(ref);
+                    refreshPurchases(ref);
+                    refreshCoaches(ref);
+                  },
                 ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            purchasesAsync.when(
-              data: (List<Purchase> purchases) {
-                final sorted = List<Purchase>.from(purchases)..sort((a, b) => b.purchasedAt.compareTo(a.purchasedAt));
-                final recent = sorted.take(8).toList();
-                return AppTable(
-                  columns: const [
-                    ('it', 'Item', 160), ('bc', 'Barcode', 120), ('sl', 'Seller', 120),
-                    ('amt', 'G\$', 100), ('pm', 'Method', 80), ('dt', 'Date', 100),
-                  ],
-                  rows: recent.map((r) => <String>[
-                    r.itemName, r.barcode, r.sellerName, 'G\$${_fmt(r.amount)}',
-                    r.paymentMethod.substring(0, r.paymentMethod.length > 6 ? 6 : r.paymentMethod.length),
-                    r.purchasedAt.substring(0, r.purchasedAt.length > 10 ? 10 : r.purchasedAt.length),
-                  ]).toList(),
-                  maxRows: 8,
-                );
-              },
-              loading: () => const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator())),
-              error: (e, _) => Center(child: Text('Error: $e')),
-            ),
-          ],
+              ),
+              const SizedBox(height: 28),
+              Row(
+                children: [
+                  Expanded(
+                    child: SectionHeader(
+                      title: 'Recent Purchases',
+                      icon: Icons.shopping_bag_rounded,
+                      trailing: Text('Last 8 transactions', style: GoogleFonts.outfit(color: isDark ? CinematicColors.cinematicDarkText3 : CinematicColors.cinematicLightText3, fontSize: 12)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              purchasesAsync.when(
+                data: (List<Purchase> purchases) {
+                  final sorted = List<Purchase>.from(purchases)..sort((a, b) => b.purchasedAt.compareTo(a.purchasedAt));
+                  final recent = sorted.take(8).toList();
+                  if (recent.isEmpty) {
+                    return _buildEmptyState(isDark, 'No recent purchases', 'Purchase data will appear here once transactions are recorded.');
+                  }
+                  return AppTable(
+                    columns: const [
+                      ('it', 'Item', 160), ('bc', 'Barcode', 120), ('sl', 'Seller', 120),
+                      ('amt', 'G\$', 100), ('pm', 'Method', 80), ('dt', 'Date', 100),
+                    ],
+                    rows: recent.map((r) => <String>[
+                      r.itemName, r.barcode, r.sellerName, 'G\$${_fmt(r.amount)}',
+                      r.paymentMethod.substring(0, r.paymentMethod.length > 6 ? 6 : r.paymentMethod.length),
+                      r.purchasedAt.substring(0, r.purchasedAt.length > 10 ? 10 : r.purchasedAt.length),
+                    ]).toList(),
+                    maxRows: 8,
+                  );
+                },
+                loading: () => const TableSkeleton(rows: 6, columns: 6),
+                error: (e, _) => StateWidget(
+                  type: StateType.error,
+                  message: 'Failed to load purchases',
+                  onRetry: () => refreshPurchases(ref),
+                ),
+              ),
+            ],
+          ),
         ),
+      ),
       ),
     );
   }
@@ -167,6 +266,33 @@ class DashboardScreen extends ConsumerWidget {
     if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}K';
     return n.toStringAsFixed(0);
   }
+
+  Widget _buildEmptyState(bool isDark, String title, String subtitle) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(40),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: isDark ? AppColors.darkBorder : AppColors.lightBorder, width: 0.5),
+      ),
+      child: Column(
+        children: [
+          Icon(Icons.inbox_rounded, size: 48, color: isDark ? AppColors.darkText3 : AppColors.lightText3),
+          const SizedBox(height: 16),
+          Text(title, style: GoogleFonts.inter(
+            color: isDark ? AppColors.darkText : AppColors.lightText,
+            fontSize: 15, fontWeight: FontWeight.w600,
+          )),
+          const SizedBox(height: 6),
+          Text(subtitle, style: GoogleFonts.inter(
+            color: isDark ? AppColors.darkText3 : AppColors.lightText3,
+            fontSize: 12,
+          ), textAlign: TextAlign.center),
+        ],
+      ),
+    );
+  }
 }
 
 // ═══════════════════════════════════════════════════
@@ -174,9 +300,10 @@ class DashboardScreen extends ConsumerWidget {
 // ═══════════════════════════════════════════════════
 class _BranchFilter extends StatelessWidget {
   final String selectedBranch;
+  final List<String> branches;
   final WidgetRef ref;
 
-  const _BranchFilter({required this.selectedBranch, required this.ref});
+  const _BranchFilter({required this.selectedBranch, required this.branches, required this.ref});
 
   @override
   Widget build(BuildContext context) {
@@ -194,8 +321,8 @@ class _BranchFilter extends StatelessWidget {
         isDense: true,
         icon: Icon(Icons.keyboard_arrow_down_rounded, size: 14, color: isDark ? AppColors.darkText3 : AppColors.lightText3),
         style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, color: isDark ? AppColors.darkText : AppColors.lightText),
-        items: ['All Branches', ...branches].map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
-        onChanged: (v) => ref.read(selectedBranchProvider.notifier).state = v ?? 'All Branches',
+        items: branches.map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
+        onChanged: (v) => ref.read(selectedBranchProvider.notifier).state = v ?? branches.first,
       ),
     );
   }

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Network Security Configuration
+    - Disables cleartext (HTTP) traffic app-wide. All connections must use HTTPS/TLS.
+    - Fixes findings: no_nsc & cleartext_nsc (CWE-319 / OWASP M3 / MASVS NETWORK-1)
+    - No cleartext exceptions: production traffic (Supabase) is HTTPS-only.
+-->
+<network-security-config>
+    <!-- Block all cleartext traffic everywhere, trust only system CAs -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!-- Debug builds may also trust user-installed CAs (e.g. proxy debugging).
+         Cleartext stays disabled even in debug. -->
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>

@@ -1,110 +1,219 @@
+// Resend Email Edge Function - v2
+// Uses Resend HTTPS API (api.resend.com) - NOT SMTP
+// Resolves all previous SMTP authentication failures
+
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+
+const RESEND_API_URL = "https://api.resend.com/emails";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+  "Content-Type": "application/json",
+};
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: corsHeaders,
+  });
+}
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
-    return new Response("ok", {
-      headers: {
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "POST, OPTIONS",
-        "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-      },
-    });
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed" }, 405);
   }
 
   try {
-    const { to, subject, html, from, gmailUser, gmailPass } = await req.json();
-
-    if (!to || !subject || !html) {
-      return new Response(JSON.stringify({ error: "Missing required fields: to, subject, html" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
-      });
-    }
-
-    if (!gmailUser || !gmailPass) {
-      return new Response(JSON.stringify({ error: "Gmail credentials not configured" }), {
-        status: 500,
-        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
-      });
-    }
-
-    const senderEmail = from || gmailUser;
-
-    // Build raw MIME message
-    const boundary = "----=_Part_" + Math.random().toString(36).substring(2);
-    const rawMessage = [
-      `From: FitnessCenter Reports <${senderEmail}>`,
-      `To: ${to}`,
-      `Subject: ${subject}`,
-      `MIME-Version: 1.0`,
-      `Content-Type: multipart/alternative; boundary="${boundary}"`,
-      ``,
-      `--${boundary}`,
-      `Content-Type: text/html; charset=UTF-8`,
-      `Content-Transfer-Encoding: 7bit`,
-      ``,
+    const payload = await req.json();
+    const {
+      to,
+      subject,
       html,
-      `--${boundary}--`,
-    ].join("\r\n");
+      text,
+      from,
+      fromName,
+      apiKey,
+      replyTo,
+      tags,
+    } = payload || {};
 
-    // TLS connection to Gmail SMTP (port 465)
-    const encoder = new TextEncoder();
-    const decoder = new TextDecoder();
-    const conn = await Deno.connectTls({ hostname: "smtp.gmail.com", port: 465 });
+    if (!to || !subject || (!html && !text)) {
+      return jsonResponse(
+        {
+          error:
+            "Missing required fields: to, subject, and html or text are required",
+        },
+        400,
+      );
+    }
 
-    const writer = conn.writable.getWriter();
-    const reader = conn.readable.getReader();
+    // 1) Resolve API key: payload > env > DB
+    let resolvedApiKey = apiKey || Deno.env.get("RESEND_API_KEY") || "";
 
-    async function readResponse(): Promise<string> {
-      const chunks: Uint8Array[] = [];
-      try {
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done || !value) break;
-          chunks.push(value);
-          const text = decoder.decode(value);
-          if (text.includes("\r\n")) break;
-        }
-      } catch (_) {}
-      if (chunks.length === 0) return '';
-      const combined = new Uint8Array(chunks.reduce((acc, c) => acc + c.length, 0));
-      let offset = 0;
-      for (const chunk of chunks) {
-        combined.set(chunk, offset);
-        offset += chunk.length;
+    if (!resolvedApiKey) {
+      // Fetch from app_config table
+      const supabaseUrl = Deno.env.get("SUPABASE_URL");
+      const supabaseKey =
+        Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ||
+        Deno.env.get("SUPABASE_ANON_KEY");
+      if (supabaseUrl && supabaseKey) {
+        try {
+          const cfgRes = await fetch(
+            `${supabaseUrl}/rest/v1/app_config?key=eq.resend_api_key&select=value`,
+            {
+              headers: {
+                apikey: supabaseKey,
+                Authorization: `Bearer ${supabaseKey}`,
+              },
+            },
+          );
+          if (cfgRes.ok) {
+            const rows = await cfgRes.json();
+            if (Array.isArray(rows) && rows[0]?.value) {
+              resolvedApiKey = rows[0].value;
+            }
+          }
+        } catch (_) {}
       }
-      return decoder.decode(combined);
     }
 
-    async function sendCommand(cmd: string): Promise<string> {
-      await writer.write(encoder.encode(cmd + "\r\n"));
-      return await readResponse();
+    if (!resolvedApiKey) {
+      return jsonResponse(
+        {
+          error:
+            "Resend API key not configured. Set it in app_config (resend_api_key) or pass apiKey in request body.",
+        },
+        500,
+      );
     }
 
-    // SMTP handshake
-    await readResponse(); // Server banner
-    await sendCommand(`EHLO fitnesscenter.local`);
-    await sendCommand(`AUTH LOGIN`);
-    await sendCommand(btoa(gmailUser));
-    await sendCommand(btoa(gmailPass));
-    await sendCommand(`MAIL FROM:<${senderEmail}>`);
-    await sendCommand(`RCPT TO:<${to}>`);
-    await sendCommand(`DATA`);
-    await sendCommand(rawMessage + "\r\n.");
-    await sendCommand(`QUIT`);
+    // 2) Resolve "from" address: payload > env > DB > default
+    let resolvedFrom = from || Deno.env.get("RESEND_FROM") || "";
+    let resolvedFromName = fromName ||
+      Deno.env.get("RESEND_FROM_NAME") ||
+      "FitnessCenter Reports";
 
-    await writer.close();
-    await reader.cancel();
-    conn.close();
+    if (!resolvedFrom) {
+      const supabaseUrl = Deno.env.get("SUPABASE_URL");
+      const supabaseKey =
+        Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ||
+        Deno.env.get("SUPABASE_ANON_KEY");
+      if (supabaseUrl && supabaseKey) {
+        try {
+          const [emailRes, nameRes] = await Promise.all([
+            fetch(
+              `${supabaseUrl}/rest/v1/app_config?key=eq.resend_sender_email&select=value`,
+              {
+                headers: {
+                  apikey: supabaseKey,
+                  Authorization: `Bearer ${supabaseKey}`,
+                },
+              },
+            ),
+            fetch(
+              `${supabaseUrl}/rest/v1/app_config?key=eq.resend_sender_name&select=value`,
+              {
+                headers: {
+                  apikey: supabaseKey,
+                  Authorization: `Bearer ${supabaseKey}`,
+                },
+              },
+            ),
+          ]);
+          if (emailRes.ok) {
+            const rows = await emailRes.json();
+            if (Array.isArray(rows) && rows[0]?.value) {
+              resolvedFrom = rows[0].value;
+            }
+          }
+          if (nameRes.ok) {
+            const rows = await nameRes.json();
+            if (Array.isArray(rows) && rows[0]?.value) {
+              resolvedFromName = rows[0].value;
+            }
+          }
+        } catch (_) {}
+      }
+    }
 
-    return new Response(JSON.stringify({ success: true, id: `smtp-${Date.now()}` }), {
-      status: 200,
-      headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
+    if (!resolvedFrom) {
+      // Last-resort default: Resend's testing domain
+      resolvedFrom = "onboarding@resend.dev";
+    }
+
+    // 3) Normalize recipients (to can be string or array)
+    const toList = Array.isArray(to)
+      ? to
+      : String(to)
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+    if (toList.length === 0) {
+      return jsonResponse({ error: "No valid recipients" }, 400);
+    }
+
+    // 4) Build Resend API payload
+    const resendPayload = {
+      from: `${resolvedFromName} <${resolvedFrom}>`,
+      to: toList,
+      subject: String(subject),
+    };
+    if (html) resendPayload.html = String(html);
+    if (text) resendPayload.text = String(text);
+    if (replyTo) resendPayload.reply_to = String(replyTo);
+    if (Array.isArray(tags) && tags.length > 0) resendPayload.tags = tags;
+
+    // 5) Call Resend API
+    const resendRes = await fetch(RESEND_API_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${resolvedApiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(resendPayload),
+    });
+
+    const resendText = await resendRes.text();
+    let resendData;
+    try {
+      resendData = JSON.parse(resendText);
+    } catch (_) {
+      resendData = { raw: resendText };
+    }
+
+    if (!resendRes.ok) {
+      return jsonResponse(
+        {
+          success: false,
+          error: resendData?.message ||
+            resendData?.error ||
+            `Resend API error (${resendRes.status})`,
+          status: resendRes.status,
+          details: resendData,
+        },
+        502,
+      );
+    }
+
+    return jsonResponse({
+      success: true,
+      id: resendData?.id || null,
+      to: toList,
+      from: `${resolvedFromName} <${resolvedFrom}>`,
+      subject,
     });
   } catch (err) {
-    return new Response(JSON.stringify({ error: String(err) }), {
-      status: 500,
-      headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" },
-    });
+    return jsonResponse(
+      { success: false, error: String(err?.message || err) },
+      500,
+    );
   }
 });

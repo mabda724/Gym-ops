@@ -117,34 +117,37 @@ class _SearchOverlayState extends ConsumerState<SearchOverlay> {
                       child: Text('No results found', style: GoogleFonts.inter(color: isDark ? AppColors.darkText3 : AppColors.lightText3, fontSize: 13)),
                     )
                   else
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 360),
-                      child: ListView.builder(
-                        shrinkWrap: true,
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        itemCount: filtered.length,
-                        itemBuilder: (ctx, i) {
-                          final item = filtered[i];
-                          return ListTile(
-                            dense: true,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                            leading: Container(
-                              width: 36, height: 36,
-                              decoration: BoxDecoration(
-                                color: AppColors.accent.withValues(alpha: 0.1),
-                                borderRadius: BorderRadius.circular(10),
+                    Material(
+                      type: MaterialType.transparency,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 360),
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          itemCount: filtered.length,
+                          itemBuilder: (ctx, i) {
+                            final item = filtered[i];
+                            return ListTile(
+                              dense: true,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+                              leading: Container(
+                                width: 36, height: 36,
+                                decoration: BoxDecoration(
+                                  color: AppColors.accent.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Icon(item.icon, size: 18, color: AppColors.accent),
                               ),
-                              child: Icon(item.icon, size: 18, color: AppColors.accent),
-                            ),
-                            title: Text(item.label, style: GoogleFonts.inter(color: isDark ? AppColors.darkText : AppColors.lightText, fontSize: 13, fontWeight: FontWeight.w600)),
-                            subtitle: Text(item.description, style: GoogleFonts.inter(color: isDark ? AppColors.darkText3 : AppColors.lightText3, fontSize: 11)),
-                            trailing: Icon(Icons.arrow_forward_ios_rounded, size: 12, color: isDark ? AppColors.darkText3 : AppColors.lightText3),
-                            onTap: () {
-                              ref.read(currentPageProvider.notifier).state = item.page;
-                              Navigator.pop(context);
-                            },
-                          );
-                        },
+                              title: Text(item.label, style: GoogleFonts.inter(color: isDark ? AppColors.darkText : AppColors.lightText, fontSize: 13, fontWeight: FontWeight.w600)),
+                              subtitle: Text(item.description, style: GoogleFonts.inter(color: isDark ? AppColors.darkText3 : AppColors.lightText3, fontSize: 11)),
+                              trailing: Icon(Icons.arrow_forward_ios_rounded, size: 12, color: isDark ? AppColors.darkText3 : AppColors.lightText3),
+                              onTap: () {
+                                ref.read(currentPageProvider.notifier).state = item.page;
+                                Navigator.pop(context);
+                              },
+                            );
+                          },
+                        ),
                       ),
                     ),
                   // Footer

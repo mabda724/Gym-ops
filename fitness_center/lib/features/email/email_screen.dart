@@ -4,10 +4,14 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../core/config/theme.dart';
 import '../../core/providers.dart';
 import '../../core/models/models.dart';
+import '../../core/services/auth_service.dart';
 import '../../core/services/resend_service.dart';
 import '../../core/widgets/kpi_card.dart';
 import '../../core/widgets/app_table.dart';
 import '../../core/widgets/section_header.dart';
+import '../../core/widgets/responsive_builder.dart';
+import '../../core/widgets/onboarding_overlay.dart';
+import '../../core/config/onboarding_data.dart';
 
 class EmailScreen extends ConsumerStatefulWidget {
   const EmailScreen({super.key});
@@ -18,6 +22,7 @@ class EmailScreen extends ConsumerStatefulWidget {
 
 class _EmailScreenState extends ConsumerState<EmailScreen> {
   final _resend = ResendService();
+  final AuthService _authService = authService;
 
   @override
   void initState() {
@@ -27,13 +32,13 @@ class _EmailScreenState extends ConsumerState<EmailScreen> {
 
   void _loadGmailConfig() async {
     final db = ref.read(supabaseServiceProvider);
-    final gmailUser = await db.getConfig('gmail_user');
-    final gmailPass = await db.getConfig('gmail_pass');
+    final apiKey = await db.getConfig('resend_api_key');
+    final senderEmail = await db.getConfig('resend_sender_email');
     final senderName = await db.getConfig('resend_sender_name');
-    if (gmailUser.isNotEmpty && gmailPass.isNotEmpty) {
+    if (apiKey.isNotEmpty) {
       _resend.configure(
-        gmailUser: gmailUser,
-        gmailPass: gmailPass,
+        apiKey: apiKey,
+        senderEmail: senderEmail,
         senderName: senderName.isNotEmpty ? senderName : 'FitnessCenter Reports',
       );
       if (mounted) setState(() {});
@@ -42,28 +47,69 @@ class _EmailScreenState extends ConsumerState<EmailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final currentUser = ref.watch(currentUserProvider);
     final recipientsAsync = ref.watch(emailRecipientsProvider);
     final schedulesAsync = ref.watch(emailSchedulesProvider);
     final logAsync = ref.watch(emailLogProvider);
     final isDark = ref.watch(isDarkProvider);
     final bgColor = isDark ? AppColors.darkBg : AppColors.lightBg;
+    
+    // RBAC: Use permission-based checks
+    bool canManageEmailConfig = currentUser?.role == 'admin' || currentUser?.role == 'super_admin' || currentUser?.role == 'developer';
+    bool canManageEmailRecipients = currentUser?.role == 'admin' || currentUser?.role == 'super_admin' || currentUser?.role == 'developer';
+    bool canSendEmailReports = currentUser?.role == 'admin' || currentUser?.role == 'super_admin' || currentUser?.role == 'developer';
+    bool canViewEmailReports = currentUser?.role == 'admin' || currentUser?.role == 'super_admin' || currentUser?.role == 'developer';
+    
+    if (!canViewEmailReports) {
+      return Container(
+        color: bgColor,
+        child: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.lock_rounded, size: 64, color: AppColors.accent),
+              const SizedBox(height: 16),
+              Text(
+                'Access Denied',
+                style: GoogleFonts.inter(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? AppColors.darkText : AppColors.lightText,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'You do not have permission to access email reports',
+                style: GoogleFonts.inter(
+                  fontSize: 14,
+                  color: isDark ? AppColors.darkText3 : AppColors.lightText3,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
-    return Container(
-      color: bgColor,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
+    return OnboardingOverlay(
+      tutorial: OnboardingTutorial.email,
+      autoStart: true,
+      child: Container(
+        color: bgColor,
+        child: SingleChildScrollView(
+        padding: EdgeInsets.all(ResponsiveBuilder.isMobile(context) ? 16 : 28),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SectionHeader(title: 'Email Reports', icon: Icons.mail_rounded),
+            SectionHeader(title: 'Email Reports', icon: Icons.mail_rounded, trailing: OnboardingHelpButton(tutorial: OnboardingTutorial.email)),
             const SizedBox(height: 24),
             // KPI Cards
             Row(
               children: [
                 Expanded(child: KpiCard(
-                  title: 'Gmail SMTP',
+                  title: 'Resend API',
                   value: _resend.isConfigured ? 'Active' : 'Not Set',
-                  subtitle: _resend.isConfigured ? _resend.maskedGmailUser : 'Gmail App Password required',
+                  subtitle: _resend.isConfigured ? _resend.maskedApiKey : 'Resend API Key required',
                   color: _resend.isConfigured ? AppColors.accent : AppColors.red,
                   icon: _resend.isConfigured ? Icons.check_circle_rounded : Icons.error_rounded,
                 )),
@@ -81,10 +127,14 @@ class _EmailScreenState extends ConsumerState<EmailScreen> {
               spacing: 10,
               runSpacing: 10,
               children: [
-                _ActionChip(icon: Icons.vpn_key_rounded, label: 'Gmail Config', gradient: AppColors.accentGradient, color: AppColors.accent, onTap: () => _showGmailConfigDialog(context, ref)),
-                _ActionChip(icon: Icons.person_add_rounded, label: 'Add Recipient', gradient: AppColors.blueGradient, color: AppColors.blue, onTap: () => _showAddRecipientDialog(context, ref)),
-                _ActionChip(icon: Icons.schedule_rounded, label: 'Schedule Report', gradient: AppColors.purpleGradient, color: AppColors.purple, onTap: () => _showScheduleReportDialog(context, ref)),
-                _ActionChip(icon: Icons.send_rounded, label: 'Send Now', gradient: AppColors.warmGradient, color: AppColors.warm, onTap: () => _showSendNowDialog(context, ref, recipientsAsync.valueOrNull ?? [])),
+                if (canManageEmailConfig)
+                  _ActionChip(icon: Icons.vpn_key_rounded, label: 'Gmail Config', gradient: AppColors.accentGradient, color: AppColors.accent, onTap: () => _showGmailConfigDialog(context, ref)),
+                if (canManageEmailRecipients)
+                  _ActionChip(icon: Icons.person_add_rounded, label: 'Add Recipient', gradient: AppColors.blueGradient, color: AppColors.blue, onTap: () => _showAddRecipientDialog(context, ref)),
+                if (canManageEmailRecipients)
+                  _ActionChip(icon: Icons.schedule_rounded, label: 'Schedule Report', gradient: AppColors.purpleGradient, color: AppColors.purple, onTap: () => _showScheduleReportDialog(context, ref)),
+                if (canSendEmailReports)
+                  _ActionChip(icon: Icons.send_rounded, label: 'Send Now', gradient: AppColors.warmGradient, color: AppColors.warm, onTap: () => _showSendNowDialog(context, ref, recipientsAsync.valueOrNull ?? [])),
               ],
             ),
             // Recipients Table
@@ -129,12 +179,13 @@ class _EmailScreenState extends ConsumerState<EmailScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 
   void _showGmailConfigDialog(BuildContext context, WidgetRef ref) {
-    final gmailUserCtrl = TextEditingController(text: _resend.gmailUser);
-    final gmailPassCtrl = TextEditingController();
+    final apiKeyCtrl = TextEditingController(text: _resend.apiKey);
+    final senderEmailCtrl = TextEditingController(text: _resend.senderEmail);
     final senderNameCtrl = TextEditingController(text: _resend.senderName);
     String testResult = '';
     bool testSending = false;
@@ -146,10 +197,10 @@ class _EmailScreenState extends ConsumerState<EmailScreen> {
           title: Row(children: [
             Container(width: 32, height: 32, decoration: BoxDecoration(gradient: AppColors.accentGradient, borderRadius: BorderRadius.circular(8)), child: const Icon(Icons.email_rounded, color: Colors.white, size: 16)),
             const SizedBox(width: 10),
-            Text('Gmail SMTP Configuration', style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 16)),
+            Text('Resend Configuration', style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 16)),
           ]),
           content: SizedBox(
-            width: 440,
+            width: 480,
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Container(
@@ -158,15 +209,15 @@ class _EmailScreenState extends ConsumerState<EmailScreen> {
                   child: Row(children: [
                     Icon(Icons.info_outline_rounded, size: 14, color: AppColors.blue),
                     const SizedBox(width: 6),
-                    Expanded(child: Text('Enable 2FA on Gmail, then generate an App Password at myaccount.google.com/apppasswords', style: GoogleFonts.inter(color: AppColors.blue, fontSize: 11))),
+                    Expanded(child: Text('Get your Resend API key at resend.com/api-keys. Sender email must be a domain you have verified in Resend, or use onboarding@resend.dev for testing.', style: GoogleFonts.inter(color: AppColors.blue, fontSize: 11))),
                   ]),
                 ),
                 const SizedBox(height: 12),
-                _label('GMAIL ADDRESS'),
-                TextField(controller: gmailUserCtrl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10), hintText: 'you@gmail.com')),
+                _label('RESEND API KEY'),
+                TextField(controller: apiKeyCtrl, obscureText: true, decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10), hintText: 're_xxxxxxxxxx')),
                 const SizedBox(height: 10),
-                _label('APP PASSWORD (16 chars)'),
-                TextField(controller: gmailPassCtrl, obscureText: true, decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10), hintText: 'xxxx xxxx xxxx xxxx')),
+                _label('SENDER EMAIL (From address)'),
+                TextField(controller: senderEmailCtrl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10), hintText: 'onboarding@resend.dev or your verified domain')),
                 const SizedBox(height: 10),
                 _label('SENDER NAME'),
                 TextField(controller: senderNameCtrl, decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10))),
@@ -188,14 +239,17 @@ class _EmailScreenState extends ConsumerState<EmailScreen> {
                     setDialogState(() { testSending = true; testResult = ''; });
                     final testResend = ResendService();
                     testResend.configure(
-                      gmailUser: gmailUserCtrl.text.trim(),
-                      gmailPass: gmailPassCtrl.text.trim(),
+                      apiKey: apiKeyCtrl.text.trim(),
+                      senderEmail: senderEmailCtrl.text.trim(),
                       senderName: senderNameCtrl.text.trim(),
                     );
+                    final recipient = senderEmailCtrl.text.trim().isNotEmpty
+                        ? senderEmailCtrl.text.trim()
+                        : apiKeyCtrl.text.trim();
                     final result = await testResend.sendEmail(
-                      to: gmailUserCtrl.text.trim(),
+                      to: recipient,
                       subject: 'FitnessCenter - Test Email',
-                      htmlBody: testResend.buildCustomReportHtml(title: 'Test Email', body: '<p style="color:#F0F2F5;font-size:14px;">If you see this, Gmail SMTP is working!</p>'),
+                      htmlBody: testResend.buildCustomReportHtml(title: 'Test Email', body: '<p style="color:#F0F2F5;font-size:14px;">If you see this, Resend is working correctly!</p>'),
                     );
                     setDialogState(() {
                       testSending = false;
@@ -212,13 +266,13 @@ class _EmailScreenState extends ConsumerState<EmailScreen> {
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             ElevatedButton(
               onPressed: () async {
-                final gmailUser = gmailUserCtrl.text.trim();
-                final gmailPass = gmailPassCtrl.text.trim();
+                final apiKey = apiKeyCtrl.text.trim();
+                final senderEmail = senderEmailCtrl.text.trim();
                 final senderName = senderNameCtrl.text.trim();
-                _resend.configure(gmailUser: gmailUser, gmailPass: gmailPass, senderName: senderName);
+                _resend.configure(apiKey: apiKey, senderEmail: senderEmail, senderName: senderName);
                 final db = ref.read(supabaseServiceProvider);
-                await db.setConfig('gmail_user', gmailUser);
-                await db.setConfig('gmail_pass', gmailPass);
+                await db.setConfig('resend_api_key', apiKey);
+                await db.setConfig('resend_sender_email', senderEmail);
                 await db.setConfig('resend_sender_name', senderName);
                 if (ctx.mounted) Navigator.pop(ctx);
                 setState(() {});

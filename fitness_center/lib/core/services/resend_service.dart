@@ -1,39 +1,42 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'package:flutter/foundation.dart';
+import '../config/env_config.dart';
 
 class ResendService {
   static final ResendService _instance = ResendService._();
   factory ResendService() => _instance;
   ResendService._();
 
-  String _gmailUser = '';
-  String _gmailPass = '';
+  String _apiKey = '';
   String _senderEmail = '';
   String _senderName = 'FitnessCenter Reports';
 
   // Edge Function proxy config
-  static const _edgeFunctionUrl = 'https://jfxpbbwmhprxwpllcqzg.supabase.co/functions/v1/send-email';
-  static const _supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpmeHBiYndtaHByeHdwbGxjcXpnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAwNDc3MjAsImV4cCI6MjA5NTYyMzcyMH0.M1Ewt9A4MKiQI4BvpUZnNA8VrenfaPMJOkZPjOWtELs';
+  static String get _edgeFunctionUrl => '${EnvConfig.supabaseUrl}/functions/v1/send-email';
 
+  /// Configure the Resend client. All values are fetched from app_config:
+  /// - apiKey   -> resend_api_key
+  /// - senderEmail -> resend_sender_email
+  /// - senderName  -> resend_sender_name
   void configure({
-    required String gmailUser,
-    required String gmailPass,
+    required String apiKey,
     String senderEmail = '',
     String senderName = 'FitnessCenter Reports',
   }) {
-    _gmailUser = gmailUser;
-    _gmailPass = gmailPass;
-    _senderEmail = senderEmail.isNotEmpty ? senderEmail : gmailUser;
+    _apiKey = apiKey;
+    _senderEmail = senderEmail;
     _senderName = senderName;
   }
 
-  bool get isConfigured => _gmailUser.isNotEmpty && _gmailPass.isNotEmpty;
+  bool get isConfigured => _apiKey.isNotEmpty;
+  String get apiKey => _apiKey;
   String get senderEmail => _senderEmail;
   String get senderName => _senderName;
-  String get gmailUser => _gmailUser;
-  String get maskedGmailUser => _gmailUser.isNotEmpty ? '${_gmailUser.substring(0, 3)}***@${_gmailUser.split('@').last}' : '••••••••';
+  String get maskedApiKey => _apiKey.isNotEmpty
+      ? '${_apiKey.substring(0, 7)}***${_apiKey.substring(_apiKey.length - 4)}'
+      : '••••••••';
 
+  /// Send an email through the Supabase Edge Function which proxies to Resend.
   Future<ResendResult> sendEmail({
     required String to,
     required String subject,
@@ -41,48 +44,61 @@ class ResendService {
     List<String>? tags,
   }) async {
     if (!isConfigured) {
-      return ResendResult(success: false, error: 'Gmail not configured.');
+      return ResendResult(
+        success: false,
+        error:
+            'Resend not configured. Set resend_api_key in app_config or use the Email settings dialog.',
+      );
     }
 
     try {
-      debugPrint('Resend: Sending via Gmail SMTP Edge Function to $to');
+      final response = await http
+          .post(
+            Uri.parse(_edgeFunctionUrl),
+            headers: {
+              'Authorization': 'Bearer ${EnvConfig.supabaseAnonKey}',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'to': to,
+              'subject': subject,
+              'html': htmlBody,
+              'from': _senderEmail,
+              'fromName': _senderName,
+              'apiKey': _apiKey,
+              'tags': tags,
+            }),
+          )
+          .timeout(const Duration(seconds: 30));
 
-      final response = await http.post(
-        Uri.parse(_edgeFunctionUrl),
-        headers: {
-          'Authorization': _supabaseAnonKey,
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'to': to,
-          'subject': subject,
-          'html': htmlBody,
-          'from': _senderEmail,
-          'gmailUser': _gmailUser,
-          'gmailPass': _gmailPass,
-        }),
-      );
-
-      debugPrint('Resend: Edge Function responded ${response.statusCode}: ${response.body}');
-
-      final data = jsonDecode(response.body) as Map<String, dynamic>;
-
-      if (response.statusCode == 200) {
-        debugPrint('Resend: Email sent - ID: ${data['id']}');
-        return ResendResult(success: true, emailId: data['id'] ?? '');
-      } else {
-        final errorMsg = data['error'] ?? data['message'] ?? 'HTTP ${response.statusCode}';
-        debugPrint('Resend: Failed - $errorMsg');
-        return ResendResult(success: false, error: errorMsg);
+      Map<String, dynamic> data;
+      try {
+        data = jsonDecode(response.body) as Map<String, dynamic>;
+      } catch (_) {
+        return ResendResult(
+          success: false,
+          error: 'Invalid response from server (HTTP ${response.statusCode})',
+        );
       }
+
+      if (response.statusCode == 200 && data['success'] == true) {
+        return ResendResult(success: true, emailId: data['id']?.toString() ?? '');
+      }
+
+      final errorMsg = data['error']?.toString() ??
+          data['message']?.toString() ??
+          'HTTP ${response.statusCode}';
+      return ResendResult(success: false, error: errorMsg);
     } catch (e) {
-      debugPrint('Resend: Exception - $e');
-      return ResendResult(success: false, error: e.toString());
+      return ResendResult(
+        success: false,
+        error: 'Network error: ${e.toString()}',
+      );
     }
   }
 
   String buildSalesReportHtml({required Map<String, dynamic> stats, required String dateRange}) {
-    final totalRevenue = stats['totalRevenue'] as double? ?? 0;
+    final totalRevenue = (stats['totalRevenue'] as num?)?.toDouble() ?? 0;
     final totalPurchases = stats['totalPurchases'] as int? ?? 0;
     final totalMembers = stats['totalMembers'] as int? ?? 0;
     final activeMembers = stats['activeMembers'] as int? ?? 0;

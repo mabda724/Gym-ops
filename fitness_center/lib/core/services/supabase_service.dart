@@ -7,6 +7,7 @@ import '../models/models.dart';
 import '../models/member.dart';
 import '../models/purchase.dart';
 import '../models/coach.dart';
+import 'auth_service.dart';
 
 class SupabaseService {
   late final SupabaseClient _client;
@@ -16,26 +17,9 @@ class SupabaseService {
     _client = Supabase.instance.client;
   }
 
-  // Auth
+  // Auth - delegates to AuthService
   Future<AppUser?> auth(String username, String password) async {
-    final hashed = sha256.convert(utf8.encode(password)).toString();
-    final response = await _client
-        .from('admin_users')
-        .select('*')
-        .eq('username', username)
-        .maybeSingle();
-
-    if (response == null) return null;
-
-    final isActive = response['is_active'];
-    if (isActive != true && isActive != 1) return null;
-
-    if (response['password_hash'] != hashed) return null;
-
-    await _client.from('admin_users').update({
-      'last_login': DateTime.now().toIso8601String(),
-    }).eq('id', response['id']);
-    return AppUser.fromJson(response);
+    return await authService.login(username, password);
   }
 
   Future<void> audit(String userId, String action, [String details = '']) async {
@@ -49,14 +33,28 @@ class SupabaseService {
   }
 
   // Generic CRUD
+  /// Queries a table with optional where clause.
+  /// Supports simple equality patterns: "field='value'" or "field=value" (for booleans/numbers).
   Future<List<Map<String, dynamic>>> all(String table, {String? where}) async {
     var query = _client.from(table).select('*');
-    // Simple where clause parsing for common patterns
     if (where != null && where.isNotEmpty) {
-      // Handle basic equality: "field='value'"
+      // Handle string equality: "field='value'"
       final eqMatch = RegExp(r"(\w+)\s*=\s*'([^']+)'").firstMatch(where);
       if (eqMatch != null) {
         query = query.eq(eqMatch.group(1)!, eqMatch.group(2)!);
+      } else {
+        // Handle boolean/numeric equality: "field=value"
+        final rawMatch = RegExp(r"(\w+)\s*=\s*(\w+)").firstMatch(where);
+        if (rawMatch != null) {
+          final field = rawMatch.group(1)!;
+          final rawValue = rawMatch.group(2)!;
+          final value = rawValue.toLowerCase() == 'true'
+              ? true
+              : rawValue.toLowerCase() == 'false'
+                  ? false
+                  : num.tryParse(rawValue) ?? rawValue;
+          query = query.eq(field, value);
+        }
       }
     }
     final response = await query;
@@ -69,6 +67,18 @@ class SupabaseService {
       final eqMatch = RegExp(r"(\w+)\s*=\s*'([^']+)'").firstMatch(where);
       if (eqMatch != null) {
         query = query.eq(eqMatch.group(1)!, eqMatch.group(2)!);
+      } else {
+        final rawMatch = RegExp(r"(\w+)\s*=\s*(\w+)").firstMatch(where);
+        if (rawMatch != null) {
+          final field = rawMatch.group(1)!;
+          final rawValue = rawMatch.group(2)!;
+          final value = rawValue.toLowerCase() == 'true'
+              ? true
+              : rawValue.toLowerCase() == 'false'
+                  ? false
+                  : num.tryParse(rawValue) ?? rawValue;
+          query = query.eq(field, value);
+        }
       }
     }
     final response = await query;

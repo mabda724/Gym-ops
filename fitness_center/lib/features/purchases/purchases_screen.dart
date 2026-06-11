@@ -7,11 +7,18 @@ import '../../core/config/constants.dart';
 import '../../core/providers.dart';
 import '../../core/models/purchase.dart';
 import '../../core/models/member.dart';
+import '../../core/services/auth_service.dart';
 import '../../core/widgets/kpi_card.dart';
 import '../../core/widgets/app_table.dart';
 import '../../core/widgets/export_bar.dart';
 import '../../core/widgets/section_header.dart';
+import '../../core/widgets/barcode_scanner.dart';
 import '../../core/services/export_service.dart';
+import '../../core/widgets/responsive_builder.dart';
+import '../../core/widgets/onboarding_overlay.dart';
+import '../../core/config/onboarding_data.dart';
+import '../../core/widgets/loading_skeleton.dart';
+import '../../core/widgets/state_widget.dart';
 
 class PurchasesScreen extends ConsumerStatefulWidget {
   const PurchasesScreen({super.key});
@@ -27,6 +34,8 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
   bool _scanFound = false;
   int _selectedIdx = -1;
   String _selectedBranch = 'All Branches';
+  bool _showScanner = false;
+  final AuthService _authService = authService;
 
   @override
   void dispose() { _scanCtrl.dispose(); super.dispose(); }
@@ -64,57 +73,133 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final currentUser = ref.watch(currentUserProvider);
     final purchasesAsync = ref.watch(purchasesProvider);
     final isDark = ref.watch(isDarkProvider);
+    
+    // RBAC: Use permission-based checks
+    String userBranch = currentUser?.branch ?? '';
+    bool canViewAllBranches = currentUser?.role == 'super_admin' || currentUser?.role == 'developer';
+    bool canViewBranchOnly = currentUser?.role == 'admin' || currentUser?.role == 'receptionist' || currentUser?.role == 'trainer';
+    bool canManagePurchases = currentUser?.role == 'admin' || currentUser?.role == 'super_admin' || currentUser?.role == 'developer' || currentUser?.role == 'receptionist';
+    
+    // Filter branches based on role
+    List<String> accessibleBranches = canViewAllBranches 
+        ? ['All Branches', ...branches]
+        : canViewBranchOnly 
+            ? [userBranch]
+            : ['All Branches'];
+    
+    // Auto-select user's branch if not Super Admin
+    String effectiveSelectedBranch = _selectedBranch;
+    if (canViewBranchOnly && (_selectedBranch == 'All Branches' || !branches.contains(_selectedBranch))) {
+      effectiveSelectedBranch = userBranch;
+    }
 
-    return Container(
-      color: isDark ? AppColors.darkBg : AppColors.lightBg,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SectionHeader(
-              title: 'Purchases',
-              icon: Icons.shopping_bag_rounded,
-              trailing: Row(
-                children: [
-                  _buildBranchFilter(isDark),
-                  const SizedBox(width: 8),
-                  _ActionChip(label: '+ New Sale', icon: Icons.add_rounded, color: AppColors.accent, onTap: () => _showNewSaleDialog(context)),
-                  const SizedBox(width: 6),
-                  _ActionChip(label: 'Edit', icon: Icons.edit_rounded, color: AppColors.warm, onTap: () {
-                    if (_selectedIdx >= 0) _showEditPurchaseDialog(context);
-                  }),
-                  const SizedBox(width: 6),
-                  _ActionChip(label: 'Barcode', icon: Icons.barcode_reader, color: AppColors.blue, onTap: () {
-                    if (_selectedIdx >= 0) _showBarcodeLabelForSelected(context);
-                  }),
-                  const SizedBox(width: 6),
-                  _ActionChip(label: 'Services', icon: Icons.miscellaneous_services_rounded, color: AppColors.purple, onTap: () => _showUpsellServicesDialog(context)),
-                ],
-              ),
-            ),
+    return OnboardingOverlay(
+      tutorial: OnboardingTutorial.purchases,
+      autoStart: true,
+      child: Stack(
+      children: [
+        Container(
+          color: isDark ? AppColors.darkBg : AppColors.lightBg,
+          child: SingleChildScrollView(
+            padding: EdgeInsets.all(ResponsiveBuilder.isMobile(context) ? 16 : 28),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SectionHeader(
+                  title: 'Purchases',
+                  icon: Icons.shopping_bag_rounded,
+                  trailing: Row(
+                    children: [
+                      OnboardingHelpButton(tutorial: OnboardingTutorial.purchases),
+                      if (canViewAllBranches)
+                        _buildBranchFilter(isDark, accessibleBranches),
+                      if (canViewBranchOnly)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: AppColors.accent.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+                          ),
+                          child: Row(children: [
+                            Icon(Icons.location_on_rounded, size: 14, color: AppColors.accent),
+                            const SizedBox(width: 6),
+                            Text(userBranch, style: GoogleFonts.inter(color: AppColors.accent, fontSize: 11, fontWeight: FontWeight.w600)),
+                          ]),
+                        ),
+                      const SizedBox(width: 8),
+                      if (canManagePurchases)
+                        _ActionChip(label: '+ New Sale', icon: Icons.add_rounded, color: AppColors.accent, onTap: () => _showNewSaleDialog(context, userBranch)),
+                      if (canManagePurchases)
+                        const SizedBox(width: 6),
+                      if (canManagePurchases)
+                        _ActionChip(label: 'Edit', icon: Icons.edit_rounded, color: AppColors.warm, onTap: () {
+                          if (_selectedIdx >= 0) _showEditPurchaseDialog(context);
+                        }),
+                      const SizedBox(width: 6),
+                      _ActionChip(label: 'Barcode', icon: Icons.barcode_reader, color: AppColors.blue, onTap: () {
+                        if (_selectedIdx >= 0) _showBarcodeLabelForSelected(context);
+                      }),
+                      const SizedBox(width: 6),
+                      _ActionChip(label: 'Services', icon: Icons.miscellaneous_services_rounded, color: AppColors.purple, onTap: () => _showUpsellServicesDialog(context)),
+                    ],
+                  ),
+                ),
             const SizedBox(height: 20),
             purchasesAsync.when(
               data: (List<Purchase> purchases) {
                 var filtered = purchases;
-                if (_selectedBranch != 'All Branches') {
-                  filtered = purchases.where((p) => p.branch == _selectedBranch).toList();
+                if (effectiveSelectedBranch != 'All Branches') {
+                  filtered = purchases.where((p) => p.branch == effectiveSelectedBranch).toList();
                 }
                 final revenue = filtered.fold<double>(0, (s, p) => s + p.amount);
                 final cashCnt = filtered.where((p) => p.paymentMethod == 'cash').length;
                 return Column(
                   children: [
-                    Row(children: [
-                      Expanded(child: KpiCard(title: 'Revenue', value: 'G\$${_fmt(revenue)}', subtitle: 'total income', color: AppColors.accent, icon: Icons.attach_money_rounded)),
-                      const SizedBox(width: 12),
-                      Expanded(child: KpiCard(title: 'Items Sold', value: '${filtered.length}', subtitle: 'all barcoded', color: AppColors.blue, icon: Icons.inventory_2_rounded)),
-                      const SizedBox(width: 12),
-                      Expanded(child: KpiCard(title: 'Cash', value: '$cashCnt', subtitle: 'cash payments', color: AppColors.purple, icon: Icons.payments_rounded)),
-                      const SizedBox(width: 12),
-                      Expanded(child: KpiCard(title: 'Card', value: '${filtered.length - cashCnt}', subtitle: 'card payments', color: AppColors.warm, icon: Icons.credit_card_rounded)),
-                    ]),
+                    ResponsiveBuilder(
+                      mobile: Column(
+                        children: [
+                          KpiCard(title: 'Revenue', value: 'G\$${_fmt(revenue)}', subtitle: 'total income', color: AppColors.accent, icon: Icons.attach_money_rounded),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Items Sold', value: '${filtered.length}', subtitle: 'all barcoded', color: AppColors.blue, icon: Icons.inventory_2_rounded),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Cash', value: '$cashCnt', subtitle: 'cash payments', color: AppColors.purple, icon: Icons.payments_rounded),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Card', value: '${filtered.length - cashCnt}', subtitle: 'card payments', color: AppColors.warm, icon: Icons.credit_card_rounded),
+                        ],
+                      ),
+                      tablet: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: KpiCard(title: 'Revenue', value: 'G\$${_fmt(revenue)}', subtitle: 'total income', color: AppColors.accent, icon: Icons.attach_money_rounded)),
+                              const SizedBox(width: 12),
+                              Expanded(child: KpiCard(title: 'Items Sold', value: '${filtered.length}', subtitle: 'all barcoded', color: AppColors.blue, icon: Icons.inventory_2_rounded)),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(child: KpiCard(title: 'Cash', value: '$cashCnt', subtitle: 'cash payments', color: AppColors.purple, icon: Icons.payments_rounded)),
+                              const SizedBox(width: 12),
+                              Expanded(child: KpiCard(title: 'Card', value: '${filtered.length - cashCnt}', subtitle: 'card payments', color: AppColors.warm, icon: Icons.credit_card_rounded)),
+                            ],
+                          ),
+                        ],
+                      ),
+                      desktop: Row(children: [
+                        Expanded(child: KpiCard(title: 'Revenue', value: 'G\$${_fmt(revenue)}', subtitle: 'total income', color: AppColors.accent, icon: Icons.attach_money_rounded)),
+                        const SizedBox(width: 12),
+                        Expanded(child: KpiCard(title: 'Items Sold', value: '${filtered.length}', subtitle: 'all barcoded', color: AppColors.blue, icon: Icons.inventory_2_rounded)),
+                        const SizedBox(width: 12),
+                        Expanded(child: KpiCard(title: 'Cash', value: '$cashCnt', subtitle: 'cash payments', color: AppColors.purple, icon: Icons.payments_rounded)),
+                        const SizedBox(width: 12),
+                        Expanded(child: KpiCard(title: 'Card', value: '${filtered.length - cashCnt}', subtitle: 'card payments', color: AppColors.warm, icon: Icons.credit_card_rounded)),
+                      ]),
+                    ),
                     const SizedBox(height: 20),
                     _buildScannerPanel(isDark),
                     const SizedBox(height: 20),
@@ -155,17 +240,33 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
                         pr.purchasedAt.length > 10 ? pr.purchasedAt.substring(0, 10) : pr.purchasedAt,
                         pr.purchaseTime.length > 8 ? pr.purchaseTime.substring(0, 8) : pr.purchaseTime,
                       ]).toList(),
-                      onRowTap: (i) => setState(() => _selectedIdx = i),
+                      onRowTap: canManagePurchases ? (i) => setState(() => _selectedIdx = i) : null,
                       selectedRow: _selectedIdx,
                     ),
                   ],
                 );
               },
-              loading: () => const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator())),
-              error: (e, _) => Center(child: Text('Error: $e')),
+              loading: () => const ScreenSkeleton(kpiCount: 4),
+              error: (e, _) => StateWidget(
+                type: StateType.error,
+                message: 'Failed to load purchases',
+                onRetry: () => refreshPurchases(ref),
+              ),
             ),
           ],
         ),
+      ),
+      ),
+      if (_showScanner)
+        BarcodeScannerWidget(
+          onScan: (code) {
+            _scanCtrl.text = code;
+            _onScan();
+            setState(() => _showScanner = false);
+          },
+          onClose: () => setState(() => _showScanner = false),
+        ),
+    ]),
       ),
     );
   }
@@ -176,7 +277,7 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
     return n.toStringAsFixed(0);
   }
 
-  Widget _buildBranchFilter(bool isDark) {
+  Widget _buildBranchFilter(bool isDark, List<String> accessibleBranches) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
@@ -189,8 +290,8 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
         underline: const SizedBox(),
         isDense: true,
         style: GoogleFonts.inter(color: isDark ? AppColors.darkText : AppColors.lightText, fontSize: 11),
-        items: ['All Branches', ...branches].map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
-        onChanged: (v) => setState(() => _selectedBranch = v ?? 'All Branches'),
+        items: accessibleBranches.map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
+        onChanged: (v) => setState(() => _selectedBranch = v ?? accessibleBranches.first),
       ),
     );
   }
@@ -218,16 +319,35 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
             const SizedBox(width: 10),
             Text('BARCODE SCANNER', style: GoogleFonts.inter(color: isDark ? AppColors.darkText : AppColors.lightText, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 0.5)),
             const SizedBox(width: 8),
-            Text('USB / Wireless / Manual', style: GoogleFonts.inter(color: isDark ? AppColors.darkText3 : AppColors.lightText3, fontSize: 10)),
+            Text('Camera / USB / Manual', style: GoogleFonts.inter(color: isDark ? AppColors.darkText3 : AppColors.lightText3, fontSize: 10)),
           ]),
           const SizedBox(height: 14),
           Row(children: [
+            // Camera scan button
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                gradient: AppColors.accentGradient,
+                borderRadius: BorderRadius.circular(12),
+                boxShadow: AppColors.glowShadowSm(AppColors.accent),
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: () => setState(() => _showScanner = true),
+                  borderRadius: BorderRadius.circular(12),
+                  child: const Icon(Icons.camera_alt_rounded, color: Colors.white, size: 24),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
             Expanded(
               child: TextField(
                 controller: _scanCtrl, onSubmitted: (_) => _onScan(),
                 style: GoogleFonts.inter(color: isDark ? AppColors.darkText : AppColors.lightText, fontSize: 13),
                 decoration: InputDecoration(
-                  hintText: 'Scan barcode or type FCP-XXXXXXXX / FC-XXXXXX...',
+                  hintText: 'Or type FCP-XXXXXXXX / FC-XXXXXX...',
                   prefixIcon: Icon(Icons.search_rounded, size: 16, color: isDark ? AppColors.darkText3 : AppColors.lightText3),
                   filled: true, fillColor: isDark ? AppColors.darkSurface2 : AppColors.lightSurface2,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: isDark ? AppColors.darkBorder : AppColors.lightBorder)),
@@ -260,7 +380,7 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
   // ═══════════════════════════════════════════════════
   // NEW SALE DIALOG
   // ═══════════════════════════════════════════════════
-  void _showNewSaleDialog(BuildContext context) {
+  void _showNewSaleDialog(BuildContext context, String defaultBranch) {
     final db = ref.read(supabaseServiceProvider);
     final membersAsync = ref.read(membersProvider).valueOrNull ?? [];
     final activeMembers = membersAsync.where((m) => m.status == 'active').toList();
@@ -277,7 +397,7 @@ class _PurchasesScreenState extends ConsumerState<PurchasesScreen> {
     final refCtrl = TextEditingController();
     final cardDateCtrl = TextEditingController(text: DateFormat('yyyy-MM-dd').format(DateTime.now()));
     final cardTimeCtrl = TextEditingController(text: DateFormat('HH:mm').format(DateTime.now()));
-    String branch = branches.first;
+    String branch = defaultBranch;
 
     // Pre-generate barcode
     String nextBarcode = '';

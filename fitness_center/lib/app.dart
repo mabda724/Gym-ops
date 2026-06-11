@@ -3,9 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/config/theme.dart';
+import 'core/config/cinematic_theme.dart';
 import 'core/config/constants.dart';
 import 'core/providers.dart';
-import 'features/auth/login_screen.dart';
+import 'features/auth/cinematic_login_screen.dart';
 import 'features/dashboard/dashboard_screen.dart';
 import 'features/members/members_screen.dart';
 import 'features/subscriptions/subscriptions_screen.dart';
@@ -19,12 +20,14 @@ import 'features/licensing/licensing_screen.dart';
 import 'features/access_control/access_screen.dart';
 import 'features/security/security_screen.dart';
 import 'features/email/email_screen.dart';
+import 'features/pos/pos_screen.dart';
+import 'features/branches/branches_screen.dart';
+import 'features/sessions/sessions_screen.dart';
+import 'features/permissions/permissions_screen.dart';
 import 'responsive/responsive_layout.dart';
 import 'core/widgets/search_overlay.dart';
 import 'core/widgets/mobile_bottom_nav.dart';
-
-const String appName = 'FitnessCenter';
-const String appVersion = '1.48';
+import 'core/widgets/offline_indicator.dart';
 
 // Sidebar expanded state
 final sidebarExpandedProvider = StateProvider<bool>((ref) => false);
@@ -84,8 +87,8 @@ class _FitnessCenterAppState extends ConsumerState<FitnessCenterApp> {
     return MaterialApp(
       title: appName,
       debugShowCheckedModeBanner: false,
-      theme: isDark ? AppTheme.dark() : AppTheme.light(),
-      home: user == null ? const LoginScreen() : const SearchShortcutHandler(child: MainShell()),
+      theme: isDark ? CinematicTheme.dark() : CinematicTheme.light(),
+      home: user == null ? const CinematicLoginScreen() : const SearchShortcutHandler(child: MainShell()),
     );
   }
 }
@@ -103,6 +106,7 @@ class MainShell extends ConsumerWidget {
       sidebar: const AppSidebar(),
       child: Column(
         children: [
+          const OfflineIndicator(),
           Expanded(child: _buildPage(currentPage)),
           if (isMobile) const MobileBottomNav(),
         ],
@@ -118,9 +122,13 @@ class MainShell extends ConsumerWidget {
       case 'coaches': return const CoachesScreen();
       case 'schedule': return const ScheduleScreen();
       case 'purchases': return const PurchasesScreen();
+      case 'pos': return const POSScreen();
+      case 'sessions': return const SessionsScreen();
+      case 'branches': return const BranchesScreen();
       case 'analytics': return const AnalyticsScreen();
       case 'insights': return const InsightsScreen();
       case 'users': return const UsersScreen();
+      case 'permissions': return const PermissionsScreen();
       case 'licensing': return const LicensingScreen();
       case 'access': return const AccessScreen();
       case 'security': return const SecurityScreen();
@@ -143,9 +151,13 @@ class AppSidebar extends ConsumerWidget {
     {'label': 'Coaches', 'key': 'coaches'},
     {'label': 'Schedule', 'key': 'schedule'},
     {'label': 'Purchases', 'key': 'purchases'},
+    {'label': 'POS', 'key': 'pos'},
+    {'label': 'Sessions', 'key': 'sessions'},
+    {'label': 'Branches', 'key': 'branches'},
     {'label': 'Analytics', 'key': 'analytics'},
     {'label': 'AI Insights', 'key': 'insights'},
     {'label': 'Users', 'key': 'users'},
+    {'label': 'Permissions', 'key': 'permissions'},
     {'label': 'License', 'key': 'licensing'},
     {'label': 'Access Control', 'key': 'access'},
     {'label': 'Security', 'key': 'security'},
@@ -154,9 +166,9 @@ class AppSidebar extends ConsumerWidget {
 
   static const _navSections = {
     'COMMAND': ['dashboard', 'members', 'subscriptions'],
-    'TRAINING': ['coaches', 'schedule', 'purchases'],
+    'TRAINING': ['coaches', 'schedule', 'purchases', 'pos', 'sessions'],
     'INTEL': ['analytics', 'insights'],
-    'SYSTEM': ['users', 'licensing', 'access', 'security', 'email'],
+    'SYSTEM': ['users', 'permissions', 'branches', 'licensing', 'access', 'security', 'email'],
   };
 
   static const _adminNavKeys = {'licensing', 'access', 'email', 'users'};
@@ -169,9 +181,13 @@ class AppSidebar extends ConsumerWidget {
       case 'Coaches': return Icons.school_rounded;
       case 'Schedule': return Icons.calendar_month_rounded;
       case 'Purchases': return Icons.shopping_bag_rounded;
+      case 'POS': return Icons.point_of_sale_rounded;
+      case 'Sessions': return Icons.access_time_rounded;
+      case 'Branches': return Icons.location_city_rounded;
       case 'Analytics': return Icons.bar_chart_rounded;
       case 'AI Insights': return Icons.psychology_rounded;
       case 'Users': return Icons.manage_accounts_rounded;
+      case 'Permissions': return Icons.admin_panel_settings_rounded;
       case 'License': return Icons.verified_rounded;
       case 'Access Control': return Icons.lock_rounded;
       case 'Security': return Icons.shield_rounded;
@@ -201,7 +217,7 @@ class AppSidebar extends ConsumerWidget {
       return _MobileDrawer(
         currentPage: currentPage, user: user, isDark: isDark, isAdm: isAdm,
         bg: bg, bg2: bg2, border: border, accent: accent,
-        text: text, text2: text2, text3: text3, ref: ref, context: context,
+        text: text, text2: text2, text3: text3, ref: ref,
       );
     }
 
@@ -520,7 +536,7 @@ class _ExpandedUserSection extends StatelessWidget {
           Container(
             width: 32, height: 32,
             decoration: BoxDecoration(gradient: AppColors.accentGradient, borderRadius: BorderRadius.circular(8)),
-            child: Center(child: Text((user?.fullName ?? 'U').substring(0, 1).toUpperCase(), style: GoogleFonts.inter(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700))),
+            child: Center(child: Text((user?.fullName?.isNotEmpty == true ? user.fullName.substring(0, 1) : 'U').toUpperCase(), style: GoogleFonts.inter(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700))),
           ),
           const SizedBox(width: 8),
           Expanded(
@@ -601,9 +617,8 @@ class _MobileDrawer extends StatelessWidget {
   final bool isDark, isAdm;
   final Color bg, bg2, border, accent, text, text2, text3;
   final WidgetRef ref;
-  final BuildContext context;
 
-  const _MobileDrawer({required this.currentPage, required this.user, required this.isDark, required this.isAdm, required this.bg, required this.bg2, required this.border, required this.accent, required this.text, required this.text2, required this.text3, required this.ref, required this.context});
+  const _MobileDrawer({required this.currentPage, required this.user, required this.isDark, required this.isAdm, required this.bg, required this.bg2, required this.border, required this.accent, required this.text, required this.text2, required this.text3, required this.ref});
 
   @override
   Widget build(BuildContext context) {
@@ -668,7 +683,7 @@ class _MobileDrawer extends StatelessWidget {
               decoration: BoxDecoration(color: bg2, borderRadius: BorderRadius.circular(12)),
               child: Row(children: [
                 Container(width: 34, height: 34, decoration: BoxDecoration(gradient: AppColors.accentGradient, borderRadius: BorderRadius.circular(10)),
-                  child: Center(child: Text((user?.fullName ?? 'U').substring(0, 1).toUpperCase(), style: GoogleFonts.inter(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700))),
+              child: Center(child: Text((user?.fullName?.isNotEmpty == true ? user.fullName.substring(0, 1) : 'U').toUpperCase(), style: GoogleFonts.inter(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700))),
                 ),
                 const SizedBox(width: 10),
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

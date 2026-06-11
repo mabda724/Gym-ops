@@ -3,9 +3,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/config/theme.dart';
 import '../../core/providers.dart';
+import '../../core/services/auth_service.dart';
 import '../../core/widgets/kpi_card.dart';
 import '../../core/widgets/app_table.dart';
 import '../../core/widgets/section_header.dart';
+import '../../core/widgets/responsive_builder.dart';
+import '../../core/widgets/onboarding_overlay.dart';
+import '../../core/config/onboarding_data.dart';
+import '../../core/widgets/loading_skeleton.dart';
+import '../../core/widgets/state_widget.dart';
 
 class SecurityScreen extends ConsumerWidget {
   const SecurityScreen({super.key});
@@ -20,6 +26,42 @@ class SecurityScreen extends ConsumerWidget {
     final textColor3 = isDark ? AppColors.darkText3 : AppColors.lightText3;
     final user = ref.watch(currentUserProvider);
     final auditAsync = ref.watch(auditLogsProvider);
+    
+    // RBAC: Use permission-based checks
+    bool canViewAuditLogs = user?.role == 'developer';
+    bool canManageBackups = user?.role == 'admin' || user?.role == 'super_admin' || user?.role == 'developer';
+    bool canViewSecurity = user?.role == 'admin' || user?.role == 'super_admin' || user?.role == 'developer';
+    
+    if (!canViewSecurity) {
+      return Container(
+        color: bgColor,
+        child: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.lock_rounded, size: 64, color: AppColors.accent),
+              const SizedBox(height: 16),
+              Text(
+                'Access Denied',
+                style: GoogleFonts.inter(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? AppColors.darkText : AppColors.lightText,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'You do not have permission to access security settings',
+                style: GoogleFonts.inter(
+                  fontSize: 14,
+                  color: isDark ? AppColors.darkText3 : AppColors.lightText3,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     const features = [
       ('AES-256', 'PII encrypted at rest', Icons.lock_rounded, AppColors.accent),
@@ -27,14 +69,17 @@ class SecurityScreen extends ConsumerWidget {
       ('RBAC', '7-tier access', Icons.vpn_key_rounded, AppColors.purple),
     ];
 
-    return Container(
-      color: bgColor,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
+    return OnboardingOverlay(
+      tutorial: OnboardingTutorial.security,
+      autoStart: true,
+      child: Container(
+        color: bgColor,
+        child: SingleChildScrollView(
+        padding: EdgeInsets.all(ResponsiveBuilder.isMobile(context) ? 16 : 28),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SectionHeader(title: 'Security', icon: Icons.shield_rounded),
+            SectionHeader(title: 'Security', icon: Icons.shield_rounded, trailing: OnboardingHelpButton(tutorial: OnboardingTutorial.security)),
             const SizedBox(height: 24),
             Row(
               children: [
@@ -42,7 +87,7 @@ class SecurityScreen extends ConsumerWidget {
                 const SizedBox(width: 12),
                 Expanded(child: KpiCard(title: 'TLS', value: '1.3', subtitle: 'in transit', color: AppColors.blue, icon: Icons.security_rounded, gradient: AppColors.blueGradient)),
                 const SizedBox(width: 12),
-                Expanded(child: KpiCard(title: 'Audit', value: user?.isAdmin == true ? 'Active' : 'Admin Only', subtitle: 'logged', color: AppColors.purple, icon: Icons.fact_check_rounded, gradient: AppColors.purpleGradient)),
+                Expanded(child: KpiCard(title: 'Audit', value: canViewAuditLogs ? 'Active' : 'Admin Only', subtitle: 'logged', color: AppColors.purple, icon: Icons.fact_check_rounded, gradient: AppColors.purpleGradient)),
               ],
             ),
             const SizedBox(height: 28),
@@ -132,10 +177,50 @@ class SecurityScreen extends ConsumerWidget {
                 )),
               ],
             ),
-            if (user?.isAdmin == true) ...[
+            if (canViewAuditLogs) ...[
               const SizedBox(height: 28),
               SectionHeader(title: 'Audit Log', icon: Icons.fact_check_rounded),
               const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: cardColor,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: borderColor, width: 0.5),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.search_rounded, size: 18, color: textColor3),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextField(
+                        decoration: InputDecoration(
+                          hintText: 'Search audit logs...',
+                          hintStyle: GoogleFonts.inter(color: textColor3, fontSize: 12),
+                          border: InputBorder.none,
+                        ),
+                        style: GoogleFonts.inter(color: textColor, fontSize: 12),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppColors.accent.withValues(alpha: 0.2)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.filter_list_rounded, size: 14, color: AppColors.accent),
+                          const SizedBox(width: 6),
+                          Text('Filter', style: GoogleFonts.inter(color: AppColors.accent, fontSize: 11, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
               auditAsync.when(
                 data: (logs) {
                   final sorted = List.from(logs)..sort((a, b) => b.timestamp.compareTo(a.timestamp));
@@ -151,8 +236,12 @@ class SecurityScreen extends ConsumerWidget {
                     ]).toList(),
                   );
                 },
-                loading: () => const Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator())),
-                error: (e, _) => Text('Error: $e'),
+                loading: () => const TableSkeleton(rows: 5, columns: 4),
+                error: (e, _) => StateWidget(
+                  type: StateType.error,
+                  message: 'Failed to load audit logs',
+                  onRetry: () => refreshLogs(ref),
+                ),
               ),
             ],
           ],
@@ -203,6 +292,8 @@ class SecurityScreen extends ConsumerWidget {
             child: const Text('CREATE BACKUP'),
           ),
         ],
+      ),
+      ),
       ),
     );
   }

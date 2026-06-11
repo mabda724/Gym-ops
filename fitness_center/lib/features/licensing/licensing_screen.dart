@@ -5,30 +5,76 @@ import '../../core/config/theme.dart';
 import '../../core/config/constants.dart';
 import '../../core/providers.dart';
 import '../../core/models/models.dart';
+import '../../core/services/auth_service.dart';
 import '../../core/widgets/kpi_card.dart';
 import '../../core/widgets/app_table.dart';
 import '../../core/widgets/section_header.dart';
+import '../../core/widgets/onboarding_overlay.dart';
+import '../../core/config/onboarding_data.dart';
+import '../../core/widgets/responsive_builder.dart';
+import '../../core/widgets/loading_skeleton.dart';
+import '../../core/widgets/state_widget.dart';
 
 class LicensingScreen extends ConsumerWidget {
   const LicensingScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final currentUser = ref.watch(currentUserProvider);
     final licensesAsync = ref.watch(licensesProvider);
     final activeAsync = ref.watch(activeLicenseProvider);
     final isDark = ref.watch(isDarkProvider);
     final bgColor = isDark ? AppColors.darkBg : AppColors.lightBg;
+    
+    // RBAC: Use permission-based checks
+    bool canViewLicensing = currentUser?.role == 'admin' || currentUser?.role == 'super_admin' || currentUser?.role == 'developer';
+    bool canManageLicenses = currentUser?.role == 'developer';
+    
+    if (!canViewLicensing) {
+      return Container(
+        color: bgColor,
+        child: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.lock_rounded, size: 64, color: AppColors.accent),
+              const SizedBox(height: 16),
+              Text(
+                'Access Denied',
+                style: GoogleFonts.inter(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? AppColors.darkText : AppColors.lightText,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'You do not have permission to view licensing information',
+                style: GoogleFonts.inter(
+                  fontSize: 14,
+                  color: isDark ? AppColors.darkText3 : AppColors.lightText3,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
-    return Container(
-      color: bgColor,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
+    return OnboardingOverlay(
+      tutorial: OnboardingTutorial.licensing,
+      autoStart: true,
+      child: Container(
+        color: bgColor,
+        child: SingleChildScrollView(
+        padding: EdgeInsets.all(ResponsiveBuilder.isMobile(context) ? 16 : 28),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SectionHeader(
               title: 'Licensing',
               icon: Icons.verified_rounded,
+              trailing: OnboardingHelpButton(tutorial: OnboardingTutorial.licensing),
             ),
             const SizedBox(height: 24),
             activeAsync.when(
@@ -98,17 +144,11 @@ class LicensingScreen extends ConsumerWidget {
                   ],
                 );
               },
-              loading: () => const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(40),
-                  child: CircularProgressIndicator(),
-                ),
-              ),
-              error: (e, _) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(40),
-                  child: Text('Error: $e'),
-                ),
+              loading: () => const ScreenSkeleton(kpiCount: 4, showTable: false),
+              error: (e, _) => StateWidget(
+                type: StateType.error,
+                message: 'Failed to load license data',
+                onRetry: () => refreshLicenses(ref),
               ),
             ),
             const SizedBox(height: 28),
@@ -141,21 +181,16 @@ class LicensingScreen extends ConsumerWidget {
                       .toList(),
                 );
               },
-              loading: () => const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(40),
-                  child: CircularProgressIndicator(),
-                ),
-              ),
-              error: (e, _) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(40),
-                  child: Text('Error: $e'),
-                ),
+              loading: () => const TableSkeleton(rows: 3, columns: 5),
+              error: (e, _) => StateWidget(
+                type: StateType.error,
+                message: 'Failed to load license history',
+                onRetry: () => refreshLicenses(ref),
               ),
             ),
           ],
         ),
+      ),
       ),
     );
   }

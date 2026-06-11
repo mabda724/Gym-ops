@@ -4,10 +4,16 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../core/config/theme.dart';
 import '../../core/providers.dart';
 import '../../core/config/constants.dart';
+import '../../core/services/auth_service.dart';
 import '../../core/widgets/kpi_card.dart';
 import '../../core/widgets/app_table.dart';
 import '../../core/widgets/section_header.dart';
+import '../../core/widgets/loading_skeleton.dart';
+import '../../core/widgets/state_widget.dart';
+import '../../core/widgets/responsive_builder.dart';
 import 'package:fl_chart/fl_chart.dart';
+import '../../core/widgets/onboarding_overlay.dart';
+import '../../core/config/onboarding_data.dart';
 
 class AnalyticsScreen extends ConsumerStatefulWidget {
   const AnalyticsScreen({super.key});
@@ -18,23 +24,100 @@ class AnalyticsScreen extends ConsumerStatefulWidget {
 
 class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   String _selectedBranch = 'All Branches';
+  final AuthService _authService = authService;
 
   @override
   Widget build(BuildContext context) {
+    final currentUser = ref.watch(currentUserProvider);
     final isDark = ref.watch(isDarkProvider);
     final bgColor = isDark ? AppColors.darkBg : AppColors.lightBg;
+    
+    // RBAC: Use permission-based checks
+    String userBranch = currentUser?.branch ?? '';
+    bool canViewAllBranches = currentUser?.role == 'super_admin' || currentUser?.role == 'developer';
+    bool canViewBranchOnly = currentUser?.role == 'admin' || currentUser?.role == 'receptionist' || currentUser?.role == 'trainer';
+    bool canViewAnalytics = currentUser?.role == 'admin' || currentUser?.role == 'super_admin' || currentUser?.role == 'developer' || currentUser?.role == 'receptionist';
+    bool canExportAnalytics = currentUser?.role == 'admin' || currentUser?.role == 'super_admin' || currentUser?.role == 'developer';
+    
+    if (!canViewAnalytics) {
+      return Container(
+        color: bgColor,
+        child: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.lock_rounded, size: 64, color: AppColors.accent),
+              const SizedBox(height: 16),
+              Text(
+                'Access Denied',
+                style: GoogleFonts.inter(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? AppColors.darkText : AppColors.lightText,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'You do not have permission to view analytics',
+                style: GoogleFonts.inter(
+                  fontSize: 14,
+                  color: isDark ? AppColors.darkText3 : AppColors.lightText3,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    
+    // Filter branches based on role
+    List<String> accessibleBranches = canViewAllBranches 
+        ? ['All Branches', ...branches]
+        : canViewBranchOnly 
+            ? [userBranch]
+            : ['All Branches'];
+    
+    // Auto-select user's branch if not Super Admin
+    String effectiveSelectedBranch = _selectedBranch;
+    if (canViewBranchOnly && (_selectedBranch == 'All Branches' || !branches.contains(_selectedBranch))) {
+      effectiveSelectedBranch = userBranch;
+    }
 
-    return Container(
-      color: bgColor,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
+    return OnboardingOverlay(
+      tutorial: OnboardingTutorial.analytics,
+      autoStart: true,
+      child: Container(
+        color: bgColor,
+        child: SingleChildScrollView(
+        padding: EdgeInsets.all(ResponsiveBuilder.isMobile(context) ? 16 : 28),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SectionHeader(
               title: 'Analytics',
               icon: Icons.analytics_rounded,
-              trailing: _buildBranchFilter(isDark),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OnboardingHelpButton(tutorial: OnboardingTutorial.analytics),
+                  if (canViewAllBranches)
+                    _buildBranchFilter(isDark, accessibleBranches),
+                  if (canViewBranchOnly)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+                      ),
+                      child: Row(children: [
+                        Icon(Icons.location_on_rounded, size: 14, color: AppColors.accent),
+                        const SizedBox(width: 6),
+                        Text(userBranch, style: GoogleFonts.inter(color: AppColors.accent, fontSize: 11, fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                ],
+              ),
             ),
             const SizedBox(height: 20),
             ref.watch(analyticsStatsProvider).when(
@@ -56,55 +139,133 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(child: KpiCard(title: 'Members', value: '$totalMembers', subtitle: '$activeMembers active', color: AppColors.accent, icon: Icons.people_rounded)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'Revenue', value: 'G\$${_fmtRevenue(totalRevenue)}', subtitle: '${_selectedBranch == 'All Branches' ? 'all branches' : _selectedBranch}', color: AppColors.blue, icon: Icons.attach_money_rounded)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'Transactions', value: '$totalPurchases', subtitle: 'all time', color: AppColors.purple, icon: Icons.receipt_rounded)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'Avg Spend', value: 'G\$${avgSpend.toStringAsFixed(0)}', subtitle: 'per member', color: AppColors.warm, icon: Icons.trending_up_rounded)),
-                      ],
+                    ResponsiveBuilder(
+                      mobile: Column(
+                        children: [
+                          KpiCard(title: 'Members', value: '$totalMembers', subtitle: '$activeMembers active', color: AppColors.accent, icon: Icons.people_rounded),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Revenue', value: 'G\$${_fmtRevenue(totalRevenue)}', subtitle: '${effectiveSelectedBranch == 'All Branches' ? 'all branches' : effectiveSelectedBranch}', color: AppColors.blue, icon: Icons.attach_money_rounded),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Transactions', value: '$totalPurchases', subtitle: 'all time', color: AppColors.purple, icon: Icons.receipt_rounded),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Avg Spend', value: 'G\$${avgSpend.toStringAsFixed(0)}', subtitle: 'per member', color: AppColors.warm, icon: Icons.trending_up_rounded),
+                        ],
+                      ),
+                      tablet: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: KpiCard(title: 'Members', value: '$totalMembers', subtitle: '$activeMembers active', color: AppColors.accent, icon: Icons.people_rounded)),
+                              const SizedBox(width: 12),
+                              Expanded(child: KpiCard(title: 'Revenue', value: 'G\$${_fmtRevenue(totalRevenue)}', subtitle: '${effectiveSelectedBranch == 'All Branches' ? 'all branches' : effectiveSelectedBranch}', color: AppColors.blue, icon: Icons.attach_money_rounded)),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(child: KpiCard(title: 'Transactions', value: '$totalPurchases', subtitle: 'all time', color: AppColors.purple, icon: Icons.receipt_rounded)),
+                              const SizedBox(width: 12),
+                              Expanded(child: KpiCard(title: 'Avg Spend', value: 'G\$${avgSpend.toStringAsFixed(0)}', subtitle: 'per member', color: AppColors.warm, icon: Icons.trending_up_rounded)),
+                            ],
+                          ),
+                        ],
+                      ),
+                      desktop: Row(
+                        children: [
+                          Expanded(child: KpiCard(title: 'Members', value: '$totalMembers', subtitle: '$activeMembers active', color: AppColors.accent, icon: Icons.people_rounded)),
+                          const SizedBox(width: 12),
+                          Expanded(child: KpiCard(title: 'Revenue', value: 'G\$${_fmtRevenue(totalRevenue)}', subtitle: '${effectiveSelectedBranch == 'All Branches' ? 'all branches' : effectiveSelectedBranch}', color: AppColors.blue, icon: Icons.attach_money_rounded)),
+                          const SizedBox(width: 12),
+                          Expanded(child: KpiCard(title: 'Transactions', value: '$totalPurchases', subtitle: 'all time', color: AppColors.purple, icon: Icons.receipt_rounded)),
+                          const SizedBox(width: 12),
+                          Expanded(child: KpiCard(title: 'Avg Spend', value: 'G\$${avgSpend.toStringAsFixed(0)}', subtitle: 'per member', color: AppColors.warm, icon: Icons.trending_up_rounded)),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(child: KpiCard(title: 'Coaches', value: '$totalCoaches', subtitle: 'staff', color: AppColors.accent2, icon: Icons.school_rounded)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'Avg Rating', value: '${avgRating.toStringAsFixed(1)}/5', subtitle: 'coach rating', color: AppColors.blue, icon: Icons.star_rounded)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'Premium', value: '$premium', subtitle: 'members', color: AppColors.purple, icon: Icons.diamond_rounded)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'Standard', value: '$standard', subtitle: 'members', color: AppColors.warm, icon: Icons.card_membership_rounded)),
-                      ],
+                    ResponsiveBuilder(
+                      mobile: Column(
+                        children: [
+                          KpiCard(title: 'Coaches', value: '$totalCoaches', subtitle: 'staff', color: AppColors.accent2, icon: Icons.school_rounded),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Avg Rating', value: '${avgRating.toStringAsFixed(1)}/5', subtitle: 'coach rating', color: AppColors.blue, icon: Icons.star_rounded),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Premium', value: '$premium', subtitle: 'members', color: AppColors.purple, icon: Icons.diamond_rounded),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Standard', value: '$standard', subtitle: 'members', color: AppColors.warm, icon: Icons.card_membership_rounded),
+                        ],
+                      ),
+                      tablet: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: KpiCard(title: 'Coaches', value: '$totalCoaches', subtitle: 'staff', color: AppColors.accent2, icon: Icons.school_rounded)),
+                              const SizedBox(width: 12),
+                              Expanded(child: KpiCard(title: 'Avg Rating', value: '${avgRating.toStringAsFixed(1)}/5', subtitle: 'coach rating', color: AppColors.blue, icon: Icons.star_rounded)),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(child: KpiCard(title: 'Premium', value: '$premium', subtitle: 'members', color: AppColors.purple, icon: Icons.diamond_rounded)),
+                              const SizedBox(width: 12),
+                              Expanded(child: KpiCard(title: 'Standard', value: '$standard', subtitle: 'members', color: AppColors.warm, icon: Icons.card_membership_rounded)),
+                            ],
+                          ),
+                        ],
+                      ),
+                      desktop: Row(
+                        children: [
+                          Expanded(child: KpiCard(title: 'Coaches', value: '$totalCoaches', subtitle: 'staff', color: AppColors.accent2, icon: Icons.school_rounded)),
+                          const SizedBox(width: 12),
+                          Expanded(child: KpiCard(title: 'Avg Rating', value: '${avgRating.toStringAsFixed(1)}/5', subtitle: 'coach rating', color: AppColors.blue, icon: Icons.star_rounded)),
+                          const SizedBox(width: 12),
+                          Expanded(child: KpiCard(title: 'Premium', value: '$premium', subtitle: 'members', color: AppColors.purple, icon: Icons.diamond_rounded)),
+                          const SizedBox(width: 12),
+                          Expanded(child: KpiCard(title: 'Standard', value: '$standard', subtitle: 'members', color: AppColors.warm, icon: Icons.card_membership_rounded)),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 28),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              SectionHeader(title: 'Member Segments', icon: Icons.pie_chart_rounded),
-                              const SizedBox(height: 16),
-                              _buildSegmentChart(isDark, premium, standard, casual, totalMembers),
-                            ],
+                    ResponsiveBuilder(
+                      mobile: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SectionHeader(title: 'Member Segments', icon: Icons.pie_chart_rounded),
+                          const SizedBox(height: 16),
+                          _buildSegmentChart(isDark, premium, standard, casual, totalMembers),
+                          const SizedBox(height: 28),
+                          SectionHeader(title: 'Branch Distribution', icon: Icons.location_city_rounded),
+                          const SizedBox(height: 16),
+                          _buildBranchChart(isDark, branchCounts, totalMembers),
+                        ],
+                      ),
+                      desktop: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SectionHeader(title: 'Member Segments', icon: Icons.pie_chart_rounded),
+                                const SizedBox(height: 16),
+                                _buildSegmentChart(isDark, premium, standard, casual, totalMembers),
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 20),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              SectionHeader(title: 'Branch Distribution', icon: Icons.location_city_rounded),
-                              const SizedBox(height: 16),
-                              _buildBranchChart(isDark, branchCounts, totalMembers),
-                            ],
+                          const SizedBox(width: 20),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SectionHeader(title: 'Branch Distribution', icon: Icons.location_city_rounded),
+                                const SizedBox(height: 16),
+                                _buildBranchChart(isDark, branchCounts, totalMembers),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 28),
                     if (catCounts.isNotEmpty) ...[
@@ -132,16 +293,21 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                   ],
                 );
               },
-              loading: () => const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator())),
-              error: (e, _) => Center(child: Padding(padding: const EdgeInsets.all(40), child: Text('Error: $e'))),
+              loading: () => const ScreenSkeleton(kpiCount: 4),
+              error: (e, _) => StateWidget(
+                type: StateType.error,
+                message: 'Failed to load analytics',
+                onRetry: () { refreshMembers(ref); refreshPurchases(ref); },
+              ),
             ),
           ],
         ),
       ),
+      ),
     );
   }
 
-  Widget _buildBranchFilter(bool isDark) {
+  Widget _buildBranchFilter(bool isDark, List<String> accessibleBranches) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
@@ -154,8 +320,8 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
         underline: const SizedBox(),
         isDense: true,
         style: GoogleFonts.inter(color: isDark ? AppColors.darkText : AppColors.lightText, fontSize: 11),
-        items: ['All Branches', ...branches].map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
-        onChanged: (v) => setState(() => _selectedBranch = v ?? 'All Branches'),
+        items: accessibleBranches.map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
+        onChanged: (v) => setState(() => _selectedBranch = v ?? accessibleBranches.first),
       ),
     );
   }

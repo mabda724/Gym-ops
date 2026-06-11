@@ -3,13 +3,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:crypto/crypto.dart';
 import 'dart:convert';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/config/theme.dart';
 import '../../core/config/constants.dart';
 import '../../core/providers.dart';
 import '../../core/models/models.dart';
+import '../../core/services/auth_service.dart';
 import '../../core/widgets/kpi_card.dart';
 import '../../core/widgets/app_table.dart';
 import '../../core/widgets/section_header.dart';
+import '../../core/widgets/responsive_builder.dart';
+import '../../core/widgets/loading_skeleton.dart';
+import '../../core/widgets/state_widget.dart';
+import '../../core/widgets/onboarding_overlay.dart';
+import '../../core/config/onboarding_data.dart';
 
 class UsersScreen extends ConsumerStatefulWidget {
   const UsersScreen({super.key});
@@ -20,6 +27,17 @@ class UsersScreen extends ConsumerStatefulWidget {
 
 class _UsersScreenState extends ConsumerState<UsersScreen> {
   int _selectedIdx = -1;
+  final AuthService _authService = authService;
+  
+  // New RBAC roles
+  static const List<String> _rbacRoles = [
+    'developer',
+    'super_admin',
+    'admin',
+    'receptionist',
+    'trainer',
+    'client',
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -27,18 +45,22 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
     final isDark = ref.watch(isDarkProvider);
     final bgColor = isDark ? AppColors.darkBg : AppColors.lightBg;
 
-    return Container(
-      color: bgColor,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SectionHeader(
-              title: 'Users',
-              icon: Icons.manage_accounts_rounded,
-              trailing: Row(children: [
-                _ActionChip(label: '+ Add User', icon: Icons.person_add_rounded, color: AppColors.accent, onTap: () => _showAddUserDialog(context, ref)),
+    return OnboardingOverlay(
+      tutorial: OnboardingTutorial.users,
+      autoStart: true,
+      child: Container(
+        color: bgColor,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SectionHeader(
+                title: 'Users',
+                icon: Icons.manage_accounts_rounded,
+                trailing: Row(children: [
+                  const OnboardingHelpButton(tutorial: OnboardingTutorial.users),
+                  _ActionChip(label: '+ Add User', icon: Icons.person_add_rounded, color: AppColors.accent, onTap: () => _showAddUserDialog(context, ref)),
                 const SizedBox(width: 6),
                 _ActionChip(label: 'Edit', icon: Icons.edit_rounded, color: AppColors.warm, onTap: () {
                   if (_selectedIdx >= 0) _showEditUserDialog(context, ref);
@@ -89,11 +111,16 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
                   ],
                 );
               },
-              loading: () => const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator())),
-              error: (e, _) => Center(child: Padding(padding: const EdgeInsets.all(40), child: Text('Error: $e'))),
+              loading: () => const ScreenSkeleton(kpiCount: 3),
+              error: (e, _) => StateWidget(
+                type: StateType.error,
+                message: 'Failed to load users',
+                onRetry: () => refreshUsers(ref),
+              ),
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -103,45 +130,61 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
     final nameCtrl = TextEditingController();
     final emailCtrl = TextEditingController();
     final passCtrl = TextEditingController();
-    String role = 'operator';
+    String role = 'receptionist';
     String branch = branches.first;
+    bool canManagePerms = false;
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(children: [
-          Container(width: 32, height: 32, decoration: BoxDecoration(gradient: AppColors.accentGradient, borderRadius: BorderRadius.circular(8)), child: const Icon(Icons.person_add_rounded, color: Colors.white, size: 16)),
-          const SizedBox(width: 10),
-          Text('New User', style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 16)),
-        ]),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              _field('Username', userCtrl), _field('Full Name', nameCtrl),
-              _field('Email', emailCtrl), _field('Password', passCtrl),
-              _dropdown('Role', const ['super_admin', 'admin', 'operator', 'branch_manager', 'coach', 'front_desk', 'staff'], (v) => role = v ?? role),
-              _dropdown('Branch', branches, (v) => branch = v ?? branch),
-            ]),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Row(children: [
+            Container(width: 32, height: 32, decoration: BoxDecoration(gradient: AppColors.accentGradient, borderRadius: BorderRadius.circular(8)), child: const Icon(Icons.person_add_rounded, color: Colors.white, size: 16)),
+            const SizedBox(width: 10),
+            Text('New User', style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 16)),
+          ]),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                _field('Username', userCtrl), _field('Full Name', nameCtrl),
+                _field('Email', emailCtrl), _field('Password', passCtrl),
+                _dropdown('Role', _rbacRoles, (v) => setDialogState(() => role = v ?? role)),
+                _dropdown('Branch', branches, (v) => setDialogState(() => branch = v ?? branch)),
+                // Show can_manage_permissions only for admin role
+                if (role == 'admin')
+                  CheckboxListTile(
+                    title: const Text('Can Manage Permissions'),
+                    subtitle: const Text('Allow this admin to grant/revoke permissions'),
+                    value: canManagePerms,
+                    onChanged: (v) => setDialogState(() => canManagePerms = v ?? false),
+                  ),
+              ]),
+            ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                if (userCtrl.text.trim().isEmpty || passCtrl.text.isEmpty) return;
+                final hashed = _hashPassword(passCtrl.text);
+                final userData = {
+                  'username': userCtrl.text.trim(), 
+                  'full_name': nameCtrl.text.trim(),
+                  'email': emailCtrl.text.trim(), 
+                  'password_hash': hashed,
+                  'role': role, 
+                  'branch': branch,
+                  'can_manage_permissions': canManagePerms,
+                };
+                await ref.read(supabaseServiceProvider).createUser(userData);
+                refreshUsers(ref);
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+              child: const Text('CREATE USER'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () async {
-              if (userCtrl.text.trim().isEmpty || passCtrl.text.isEmpty) return;
-              final hashed = _hashPassword(passCtrl.text);
-              await ref.read(supabaseServiceProvider).createUser({
-                'username': userCtrl.text.trim(), 'full_name': nameCtrl.text.trim(),
-                'email': emailCtrl.text.trim(), 'password_hash': hashed,
-                'role': role, 'branch': branch,
-              });
-              refreshUsers(ref);
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('CREATE USER'),
-          ),
-        ],
       ),
     );
   }
@@ -155,6 +198,7 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
     final passCtrl = TextEditingController();
     String role = user.role;
     String branch = user.branch;
+    bool canManagePerms = user.canManagePermissions ?? false;
 
     showDialog(
       context: context,
@@ -191,8 +235,16 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
                 const SizedBox(height: 12),
                 _field('Full Name', nameCtrl), _field('Email', emailCtrl),
                 _field('New Password (blank=keep)', passCtrl),
-                _dropdown('Role', const ['super_admin', 'admin', 'operator', 'branch_manager', 'coach', 'front_desk', 'staff'], (v) => setDialogState(() => role = v ?? role)),
+                _dropdown('Role', _rbacRoles, (v) => setDialogState(() => role = v ?? role)),
                 _dropdown('Branch', branches, (v) => setDialogState(() => branch = v ?? branch)),
+                // Show can_manage_permissions only for admin role
+                if (role == 'admin')
+                  CheckboxListTile(
+                    title: const Text('Can Manage Permissions'),
+                    subtitle: const Text('Allow this admin to grant/revoke permissions'),
+                    value: canManagePerms,
+                    onChanged: (v) => setDialogState(() => canManagePerms = v ?? false),
+                  ),
               ]),
             ),
           ),
@@ -203,6 +255,7 @@ class _UsersScreenState extends ConsumerState<UsersScreen> {
                 final data = <String, dynamic>{
                   'full_name': nameCtrl.text.trim(), 'email': emailCtrl.text.trim(),
                   'role': role, 'branch': branch,
+                  'can_manage_permissions': canManagePerms,
                 };
                 if (passCtrl.text.isNotEmpty) {
                   data['password_hash'] = _hashPassword(passCtrl.text);

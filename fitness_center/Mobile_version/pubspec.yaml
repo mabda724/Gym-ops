@@ -1,0 +1,39 @@
+name: fitness_center_mobile
+description: "Gym Pro Max - Mobile Demo Version"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  flutter_riverpod: ^2.4.0
+  supabase_flutter: ^2.3.0
+  google_fonts: ^6.1.0
+  shared_preferences: ^2.2.0
+  connectivity_plus: 7.1.1
+  cached_network_image: ^3.3.0
+  uuid: ^4.2.0
+  mobile_scanner: ^5.0.0
+  geolocator: ^12.0.0
+  permission_handler: ^11.3.0
+  fl_chart: ^0.69.0
+  intl: ^0.20.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/gym_workout_1.jpg
+    - assets/images/trainer_session.jpg
+    - assets/images/group_fitness.jpg
+    - assets/images/gym_equipment.jpg

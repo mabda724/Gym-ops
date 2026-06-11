@@ -6,10 +6,16 @@ import '../../core/config/theme.dart';
 import '../../core/config/constants.dart';
 import '../../core/providers.dart';
 import '../../core/models/coach.dart';
+import '../../core/services/auth_service.dart';
 import '../../core/services/export_service.dart';
 import '../../core/widgets/kpi_card.dart';
 import '../../core/widgets/export_bar.dart';
 import '../../core/widgets/section_header.dart';
+import '../../core/widgets/onboarding_overlay.dart';
+import '../../core/config/onboarding_data.dart';
+import '../../core/widgets/loading_skeleton.dart';
+import '../../core/widgets/state_widget.dart';
+import '../../core/widgets/responsive_builder.dart';
 
 class CoachesScreen extends ConsumerStatefulWidget {
   const CoachesScreen({super.key});
@@ -20,11 +26,32 @@ class CoachesScreen extends ConsumerStatefulWidget {
 
 class _CoachesScreenState extends ConsumerState<CoachesScreen> {
   String _selectedBranch = 'All Branches';
+  final AuthService _authService = authService;
 
   @override
   Widget build(BuildContext context) {
+    final currentUser = ref.watch(currentUserProvider);
     final coachesAsync = ref.watch(coachesProvider);
     final isDark = ref.watch(isDarkProvider);
+    
+    // RBAC: Determine user's accessible branches
+    String userBranch = currentUser?.branch ?? '';
+    bool canViewAllBranches = currentUser?.isSuperAdmin == true || currentUser?.isDeveloper == true;
+    bool canViewBranchOnly = currentUser?.isAdmin == true || currentUser?.isReceptionist == true || currentUser?.isTrainer == true;
+    bool canManageCoaches = currentUser?.isAdmin == true || currentUser?.isSuperAdmin == true || currentUser?.isDeveloper == true;
+    
+    // Filter branches based on role
+    List<String> accessibleBranches = canViewAllBranches 
+        ? ['All Branches', ...branches]
+        : canViewBranchOnly 
+            ? [userBranch]
+            : ['All Branches'];
+    
+    // Auto-select user's branch if not Super Admin
+    String effectiveSelectedBranch = _selectedBranch;
+    if (canViewBranchOnly && (_selectedBranch == 'All Branches' || !branches.contains(_selectedBranch))) {
+      effectiveSelectedBranch = userBranch;
+    }
     final bgColor = isDark ? AppColors.darkBg : AppColors.lightBg;
     final cardColor = isDark ? AppColors.darkSurface : AppColors.lightSurface;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
@@ -32,44 +59,97 @@ class _CoachesScreenState extends ConsumerState<CoachesScreen> {
     final textColor3 = isDark ? AppColors.darkText3 : AppColors.lightText3;
     final colors = [AppColors.accent, AppColors.blue, AppColors.purple, AppColors.warm, AppColors.accent2, AppColors.red];
 
-    return Container(
-      color: bgColor,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
+    final isMobile = ResponsiveBuilder.isMobile(context);
+
+    return OnboardingOverlay(
+      tutorial: OnboardingTutorial.coaches,
+      autoStart: true,
+      child: Container(
+        color: bgColor,
+        child: SingleChildScrollView(
+        padding: EdgeInsets.all(isMobile ? 16 : 28),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SectionHeader(
               title: 'Coaches',
               icon: Icons.fitness_center_rounded,
-              trailing: Row(children: [
-                _buildBranchFilter(isDark),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (canViewAllBranches)
+                  _buildBranchFilter(isDark, accessibleBranches),
+                if (canViewBranchOnly)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppColors.accent.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+                    ),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.location_on_rounded, size: 14, color: AppColors.accent),
+                      const SizedBox(width: 6),
+                      Text(userBranch, style: GoogleFonts.inter(color: AppColors.accent, fontSize: 11, fontWeight: FontWeight.w600)),
+                    ]),
+                  ),
                 const SizedBox(width: 8),
-                _ActionChip(label: '+ Add Coach', icon: Icons.add_rounded, color: AppColors.accent, onTap: () => _showAddCoachDialog(context, ref)),
+                if (canManageCoaches)
+                  _ActionChip(label: '+ Add Coach', icon: Icons.add_rounded, color: AppColors.accent, onTap: () => _showAddCoachDialog(context, ref, userBranch)),
               ]),
             ),
             const SizedBox(height: 24),
             coachesAsync.when(
               data: (List<Coach> coaches) {
                 var filtered = coaches;
-                if (_selectedBranch != 'All Branches') {
-                  filtered = coaches.where((c) => c.branch == _selectedBranch).toList();
+                if (effectiveSelectedBranch != 'All Branches') {
+                  filtered = coaches.where((c) => c.branch == effectiveSelectedBranch).toList();
                 }
                 final avgRating = filtered.isEmpty ? 0.0 : filtered.fold<double>(0, (s, c) => s + c.rating) / filtered.length;
                 final totalClients = filtered.fold<int>(0, (s, c) => s + c.clientCount);
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(child: KpiCard(title: 'Coaches', value: '${filtered.length}', subtitle: 'all branches', color: AppColors.accent, icon: Icons.groups_rounded, gradient: AppColors.accentGradient)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'Avg Rating', value: '${avgRating.toStringAsFixed(1)}/5', subtitle: 'performance', color: AppColors.blue, icon: Icons.star_rounded, gradient: AppColors.blueGradient)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'Clients', value: '$totalClients', subtitle: 'total', color: AppColors.purple, icon: Icons.people_rounded, gradient: AppColors.purpleGradient)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'Avg Certs', value: '${filtered.isEmpty ? 0 : filtered.fold<int>(0, (s, c) { try { final p = jsonDecode(c.certifications); return s + (p is List ? p.length : 0); } catch (_) { return s; } })}', subtitle: 'per coach', color: AppColors.warm, icon: Icons.verified_rounded, gradient: AppColors.warmGradient)),
-                      ],
+                    ResponsiveBuilder(
+                      mobile: Column(
+                        children: [
+                          KpiCard(title: 'Coaches', value: '${filtered.length}', subtitle: 'all branches', color: AppColors.accent, icon: Icons.groups_rounded, gradient: AppColors.accentGradient),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Avg Rating', value: '${avgRating.toStringAsFixed(1)}/5', subtitle: 'performance', color: AppColors.blue, icon: Icons.star_rounded, gradient: AppColors.blueGradient),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Clients', value: '$totalClients', subtitle: 'total', color: AppColors.purple, icon: Icons.people_rounded, gradient: AppColors.purpleGradient),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Avg Certs', value: '${filtered.isEmpty ? 0 : filtered.fold<int>(0, (s, c) { try { final p = jsonDecode(c.certifications); return s + (p is List ? p.length : 0); } catch (_) { return s; } })}', subtitle: 'per coach', color: AppColors.warm, icon: Icons.verified_rounded, gradient: AppColors.warmGradient),
+                        ],
+                      ),
+                      tablet: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: KpiCard(title: 'Coaches', value: '${filtered.length}', subtitle: 'all branches', color: AppColors.accent, icon: Icons.groups_rounded, gradient: AppColors.accentGradient)),
+                              const SizedBox(width: 12),
+                              Expanded(child: KpiCard(title: 'Avg Rating', value: '${avgRating.toStringAsFixed(1)}/5', subtitle: 'performance', color: AppColors.blue, icon: Icons.star_rounded, gradient: AppColors.blueGradient)),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(child: KpiCard(title: 'Clients', value: '$totalClients', subtitle: 'total', color: AppColors.purple, icon: Icons.people_rounded, gradient: AppColors.purpleGradient)),
+                              const SizedBox(width: 12),
+                              Expanded(child: KpiCard(title: 'Avg Certs', value: '${filtered.isEmpty ? 0 : filtered.fold<int>(0, (s, c) { try { final p = jsonDecode(c.certifications); return s + (p is List ? p.length : 0); } catch (_) { return s; } })}', subtitle: 'per coach', color: AppColors.warm, icon: Icons.verified_rounded, gradient: AppColors.warmGradient)),
+                            ],
+                          ),
+                        ],
+                      ),
+                      desktop: Row(
+                        children: [
+                          Expanded(child: KpiCard(title: 'Coaches', value: '${filtered.length}', subtitle: 'all branches', color: AppColors.accent, icon: Icons.groups_rounded, gradient: AppColors.accentGradient)),
+                          const SizedBox(width: 12),
+                          Expanded(child: KpiCard(title: 'Avg Rating', value: '${avgRating.toStringAsFixed(1)}/5', subtitle: 'performance', color: AppColors.blue, icon: Icons.star_rounded, gradient: AppColors.blueGradient)),
+                          const SizedBox(width: 12),
+                          Expanded(child: KpiCard(title: 'Clients', value: '$totalClients', subtitle: 'total', color: AppColors.purple, icon: Icons.people_rounded, gradient: AppColors.purpleGradient)),
+                          const SizedBox(width: 12),
+                          Expanded(child: KpiCard(title: 'Avg Certs', value: '${filtered.isEmpty ? 0 : filtered.fold<int>(0, (s, c) { try { final p = jsonDecode(c.certifications); return s + (p is List ? p.length : 0); } catch (_) { return s; } })}', subtitle: 'per coach', color: AppColors.warm, icon: Icons.verified_rounded, gradient: AppColors.warmGradient)),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 16),
                     Row(children: [
@@ -95,80 +175,46 @@ class _CoachesScreenState extends ConsumerState<CoachesScreen> {
                       Text('${filtered.length} coaches', style: GoogleFonts.inter(color: textColor3, fontSize: 11)),
                     ]),
                     const SizedBox(height: 16),
-                    SectionHeader(title: 'Coach Directory', icon: Icons.badge_rounded),
+                    SectionHeader(title: 'Coach Directory', icon: Icons.badge_rounded, trailing: OnboardingHelpButton(tutorial: OnboardingTutorial.coaches)),
                     const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 14, runSpacing: 14,
-                      children: List.generate(filtered.length, (i) {
-                        final coach = filtered[i];
-                        final clr = colors[i % colors.length];
-                        return GestureDetector(
-                          onTap: () => _showEditCoachDialog(context, ref, coach),
-                          child: Container(
-                            width: 240,
-                            padding: const EdgeInsets.all(20),
-                            decoration: BoxDecoration(
-                              color: cardColor,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: clr.withValues(alpha: 0.3), width: 1),
-                              boxShadow: isDark ? AppColors.darkShadowSm : AppColors.lightShadowSm,
-                            ),
-                            child: Column(children: [
-                              Container(
-                                width: 52, height: 52,
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(colors: [clr, clr.withValues(alpha: 0.7)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-                                  borderRadius: BorderRadius.circular(14),
-                                  boxShadow: [BoxShadow(color: clr.withValues(alpha: 0.25), blurRadius: 12, offset: const Offset(0, 4))],
-                                ),
-                                child: Center(child: Text(coach.initials, style: GoogleFonts.inter(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800))),
-                              ),
-                              const SizedBox(height: 14),
-                              Text('${coach.firstName} ${coach.lastName}', style: GoogleFonts.inter(color: textColor, fontSize: 14, fontWeight: FontWeight.w700, letterSpacing: -0.2), textAlign: TextAlign.center),
-                              const SizedBox(height: 4),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(color: clr.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(6)),
-                                child: Text(coach.specialization, style: GoogleFonts.inter(color: clr, fontSize: 10, fontWeight: FontWeight.w600)),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(coach.branch, style: GoogleFonts.inter(color: textColor3, fontSize: 9, fontWeight: FontWeight.w500)),
-                              const SizedBox(height: 12),
-                              _buildCerts(coach, isDark, textColor3),
-                              const SizedBox(height: 12),
-                              Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: isDark ? AppColors.darkSurface2 : AppColors.lightSurface2,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                                  children: [
-                                    _stat('${coach.rating.toStringAsFixed(1)}', 'Rating', AppColors.accent, textColor3),
-                                    Container(width: 1, height: 28, color: borderColor),
-                                    _stat('${coach.clientCount}', 'Clients', AppColors.blue, textColor3),
-                                  ],
-                                ),
-                              ),
-                            ]),
-                          ),
-                        );
-                      }),
+                    ResponsiveBuilder(
+                      mobile: Column(
+                        children: List.generate(filtered.length, (i) {
+                          final coach = filtered[i];
+                          final clr = colors[i % colors.length];
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            child: _buildCoachCard(coach, clr, canManageCoaches, isDark, textColor, textColor3, borderColor, cardColor, context, ref),
+                          );
+                        }),
+                      ),
+                      desktop: Wrap(
+                        spacing: 20, runSpacing: 20,
+                        children: List.generate(filtered.length, (i) {
+                          final coach = filtered[i];
+                          final clr = colors[i % colors.length];
+                          return _buildCoachCard(coach, clr, canManageCoaches, isDark, textColor, textColor3, borderColor, cardColor, context, ref);
+                        }),
+                      ),
                     ),
                   ],
                 );
               },
-              loading: () => const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator())),
-              error: (e, _) => Center(child: Padding(padding: const EdgeInsets.all(40), child: Text('Error: $e'))),
+              loading: () => const ScreenSkeleton(kpiCount: 4),
+              error: (e, _) => StateWidget(
+                type: StateType.error,
+                message: 'Failed to load coaches',
+                onRetry: () => refreshCoaches(ref),
+              ),
             ),
           ],
         ),
       ),
+      ),
     );
   }
 
-  Widget _buildBranchFilter(bool isDark) {
+  Widget _buildBranchFilter(bool isDark, List<String> accessibleBranches) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       decoration: BoxDecoration(
@@ -181,13 +227,27 @@ class _CoachesScreenState extends ConsumerState<CoachesScreen> {
         underline: const SizedBox(),
         isDense: true,
         style: GoogleFonts.inter(color: isDark ? AppColors.darkText : AppColors.lightText, fontSize: 11),
-        items: ['All Branches', ...branches].map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
-        onChanged: (v) => setState(() => _selectedBranch = v ?? 'All Branches'),
+        items: accessibleBranches.map((b) => DropdownMenuItem(value: b, child: Text(b))).toList(),
+        onChanged: (v) => setState(() => _selectedBranch = v ?? accessibleBranches.first),
       ),
     );
   }
 
-  Widget _buildCerts(Coach coach, bool isDark, Color textColor3) {
+  Widget _buildStarRating(double rating, Color color, bool isDark) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: List.generate(5, (index) {
+        final filled = index < rating.round();
+        return Icon(
+          filled ? Icons.star_rounded : Icons.star_border_rounded,
+          size: 18,
+          color: filled ? color : (isDark ? AppColors.darkText3 : AppColors.lightText3),
+        );
+      }),
+    );
+  }
+
+  Widget _buildCerts(Coach coach, bool isDark, Color textColor3, Color color) {
     List<String> certs = [];
     try {
       final parsed = jsonDecode(coach.certifications);
@@ -195,11 +255,23 @@ class _CoachesScreenState extends ConsumerState<CoachesScreen> {
     } catch (_) {}
     if (certs.isEmpty) return const SizedBox.shrink();
     return Wrap(
-      spacing: 4, runSpacing: 4,
+      spacing: 6, runSpacing: 6,
+      alignment: WrapAlignment.center,
       children: certs.take(3).map((c) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(color: isDark ? AppColors.darkSurface3 : AppColors.lightSurface3, borderRadius: BorderRadius.circular(4)),
-        child: Text(c, style: GoogleFonts.inter(color: textColor3, fontSize: 9, fontWeight: FontWeight.w500)),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: color.withValues(alpha: 0.2)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.verified_rounded, size: 10, color: color),
+            const SizedBox(width: 4),
+            Text(c, style: GoogleFonts.inter(color: color, fontSize: 10, fontWeight: FontWeight.w600)),
+          ],
+        ),
       )).toList(),
     );
   }
@@ -212,12 +284,12 @@ class _CoachesScreenState extends ConsumerState<CoachesScreen> {
     ]);
   }
 
-  void _showAddCoachDialog(BuildContext context, WidgetRef ref) {
+  void _showAddCoachDialog(BuildContext context, WidgetRef ref, String defaultBranch) {
     final fnCtrl = TextEditingController();
     final lnCtrl = TextEditingController();
     final specCtrl = TextEditingController();
     final emailCtrl = TextEditingController();
-    String branch = branches.first;
+    String branch = defaultBranch;
 
     showDialog(
       context: context,
@@ -354,6 +426,80 @@ class _CoachesScreenState extends ConsumerState<CoachesScreen> {
           ),
         ]),
       ]),
+    );
+  }
+
+  Widget _buildCoachCard(dynamic coach, Color clr, bool canManageCoaches, bool isDark, Color textColor, Color textColor3, Color borderColor, Color cardColor, BuildContext context, WidgetRef ref) {
+    final isMobile = ResponsiveBuilder.isMobile(context);
+    return MouseRegion(
+      cursor: canManageCoaches ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      child: GestureDetector(
+        onTap: canManageCoaches ? () => _showEditCoachDialog(context, ref, coach) : null,
+        child: Container(
+          width: isMobile ? double.infinity : 260,
+          constraints: const BoxConstraints(minHeight: 320),
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: cardColor,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: clr.withValues(alpha: 0.25), width: 1.5),
+            boxShadow: [
+              BoxShadow(color: clr.withValues(alpha: 0.08), blurRadius: 20, offset: const Offset(0, 8)),
+              BoxShadow(color: clr.withValues(alpha: 0.04), blurRadius: 40, offset: const Offset(0, 16)),
+            ],
+          ),
+          child: Column(children: [
+            Container(
+              width: 64, height: 64,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(colors: [clr, clr.withValues(alpha: 0.7)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+                borderRadius: BorderRadius.circular(18),
+                boxShadow: [BoxShadow(color: clr.withValues(alpha: 0.3), blurRadius: 16, offset: const Offset(0, 6))],
+              ),
+              child: Center(child: Text(coach.initials, style: GoogleFonts.inter(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800))),
+            ),
+            const SizedBox(height: 16),
+            Text('${coach.firstName} ${coach.lastName}', style: GoogleFonts.inter(color: textColor, fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: -0.3), textAlign: TextAlign.center),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(color: clr.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8), border: Border.all(color: clr.withValues(alpha: 0.2))),
+              child: Text(coach.specialization, style: GoogleFonts.inter(color: clr, fontSize: 11, fontWeight: FontWeight.w600)),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.location_on_rounded, size: 12, color: textColor3),
+                const SizedBox(width: 4),
+                Text(coach.branch, style: GoogleFonts.inter(color: textColor3, fontSize: 11, fontWeight: FontWeight.w500)),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Container(height: 1, color: borderColor),
+            const SizedBox(height: 16),
+            _buildStarRating(coach.rating, clr, isDark),
+            const SizedBox(height: 12),
+            _buildCerts(coach, isDark, textColor3, clr),
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: isDark ? AppColors.darkSurface2 : AppColors.lightSurface2,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  _stat('${coach.rating.toStringAsFixed(1)}', 'Rating', AppColors.accent, textColor3),
+                  Container(width: 1, height: 32, color: borderColor),
+                  _stat('${coach.clientCount}', 'Clients', AppColors.blue, textColor3),
+                ],
+              ),
+            ),
+          ]),
+        ),
+      ),
     );
   }
 

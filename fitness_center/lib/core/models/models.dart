@@ -101,11 +101,12 @@ class License {
 class AppUser {
   final String id;
   final String username;
-  final String passwordHash;
   final String role;
   final String fullName;
   final String email;
   final String branch;
+  final String? branchId;
+  final bool canManagePermissions;
   final String createdAt;
   final String? lastLogin;
   final bool isActive;
@@ -113,26 +114,34 @@ class AppUser {
   AppUser({
     required this.id,
     required this.username,
-    this.passwordHash = '',
-    this.role = 'operator',
+    this.role = 'receptionist',
     this.fullName = '',
     this.email = '',
     this.branch = '',
+    this.branchId,
+    this.canManagePermissions = false,
     this.createdAt = '',
     this.lastLogin,
     this.isActive = true,
   });
 
+  // RBAC helper methods
+  bool get isDeveloper => role == 'developer';
+  bool get isSuperAdmin => role == 'super_admin';
   bool get isAdmin => role == 'admin' || role == 'super_admin';
+  bool get isReceptionist => role == 'receptionist';
+  bool get isTrainer => role == 'trainer';
+  bool get isClient => role == 'client';
 
   factory AppUser.fromJson(Map<String, dynamic> json) => AppUser(
     id: json['id'] ?? '',
     username: json['username'] ?? '',
-    passwordHash: json['password_hash'] ?? '',
-    role: json['role'] ?? 'operator',
+    role: json['role'] ?? 'receptionist',
     fullName: json['full_name'] ?? '',
     email: json['email'] ?? '',
     branch: json['branch'] ?? '',
+    branchId: json['branch_id'],
+    canManagePermissions: json['can_manage_permissions'] == 1 || json['can_manage_permissions'] == true,
     createdAt: json['created_at'] ?? '',
     lastLogin: json['last_login'],
     isActive: json['is_active'] == 1 || json['is_active'] == true,
@@ -145,6 +154,8 @@ class AppUser {
     'full_name': fullName,
     'email': email,
     'branch': branch,
+    'branch_id': branchId,
+    'can_manage_permissions': canManagePermissions ? 1 : 0,
     'created_at': createdAt,
     'last_login': lastLogin,
     'is_active': isActive ? 1 : 0,

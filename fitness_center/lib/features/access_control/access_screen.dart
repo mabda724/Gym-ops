@@ -7,12 +7,18 @@ import '../../core/config/constants.dart';
 import '../../core/providers.dart';
 import '../../core/widgets/kpi_card.dart';
 import '../../core/widgets/section_header.dart';
+import '../../core/widgets/responsive_builder.dart';
+import '../../core/widgets/onboarding_overlay.dart';
+import '../../core/config/onboarding_data.dart';
+import '../../core/widgets/loading_skeleton.dart';
+import '../../core/widgets/state_widget.dart';
 
 class AccessScreen extends ConsumerWidget {
   const AccessScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final currentUser = ref.watch(currentUserProvider);
     final rolesAsync = ref.watch(rolesProvider);
     final isDark = ref.watch(isDarkProvider);
     final bgColor = isDark ? AppColors.darkBg : AppColors.lightBg;
@@ -21,35 +27,92 @@ class AccessScreen extends ConsumerWidget {
     final textColor = isDark ? AppColors.darkText : AppColors.lightText;
     final textColor3 = isDark ? AppColors.darkText3 : AppColors.lightText3;
     final surface2 = isDark ? AppColors.darkSurface2 : AppColors.lightSurface2;
+    
+    // RBAC: Check if user can manage permissions
+    bool canManagePermissions = currentUser?.role == 'super_admin' || currentUser?.role == 'developer' || 
+        (currentUser?.role == 'admin' && currentUser?.canManagePermissions == true);
+    bool canViewAccessControl = currentUser?.role == 'super_admin' || currentUser?.role == 'developer' || currentUser?.role == 'admin';
+    
+    if (!canViewAccessControl) {
+      return Container(
+        color: bgColor,
+        child: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(Icons.lock_rounded, size: 64, color: AppColors.accent),
+              const SizedBox(height: 16),
+              Text(
+                'Access Denied',
+                style: GoogleFonts.inter(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? AppColors.darkText : AppColors.lightText,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'You do not have permission to access access control',
+                style: GoogleFonts.inter(
+                  fontSize: 14,
+                  color: isDark ? AppColors.darkText3 : AppColors.lightText3,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     final roleColors = {
-      'super_admin': AppColors.accent,
-      'admin': AppColors.blue,
-      'operator': AppColors.warm,
-      'branch_manager': AppColors.purple,
-      'coach': AppColors.accent2,
-      'front_desk': AppColors.red,
-      'staff': AppColors.darkText3,
+      'developer': AppColors.accent,
+      'super_admin': AppColors.blue,
+      'admin': AppColors.purple,
+      'receptionist': AppColors.warm,
+      'trainer': AppColors.accent2,
+      'client': AppColors.darkText3,
     };
 
     final roleIcons = {
+      'developer': Icons.code_rounded,
       'super_admin': Icons.shield_rounded,
       'admin': Icons.admin_panel_settings_rounded,
-      'operator': Icons.manage_accounts_rounded,
-      'branch_manager': Icons.store_rounded,
-      'coach': Icons.fitness_center_rounded,
-      'front_desk': Icons.desk_rounded,
-      'staff': Icons.person_rounded,
+      'receptionist': Icons.desk_rounded,
+      'trainer': Icons.fitness_center_rounded,
+      'client': Icons.person_rounded,
     };
 
-    return Container(
-      color: bgColor,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
+    return OnboardingOverlay(
+      tutorial: OnboardingTutorial.accessControl,
+      autoStart: true,
+      child: Container(
+        color: bgColor,
+        child: SingleChildScrollView(
+        padding: EdgeInsets.all(ResponsiveBuilder.isMobile(context) ? 16 : 28),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SectionHeader(title: 'Access Control', icon: Icons.lock_rounded),
+            SectionHeader(
+              title: 'Access Control',
+              icon: Icons.lock_rounded,
+              trailing: canManagePermissions ? Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppColors.accent.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+                    ),
+                    child: Row(children: [
+                      Icon(Icons.admin_panel_settings_rounded, size: 14, color: AppColors.accent),
+                      const SizedBox(width: 6),
+                      Text('Can Manage Permissions', style: GoogleFonts.inter(color: AppColors.accent, fontSize: 11, fontWeight: FontWeight.w600)),
+                    ]),
+                  ),
+                ],
+              ) : null,
+            ),
             const SizedBox(height: 24),
             rolesAsync.when(
               data: (List<Map<String, dynamic>> roles) => Column(
@@ -65,7 +128,7 @@ class AccessScreen extends ConsumerWidget {
                     ],
                   ),
                   const SizedBox(height: 28),
-                  SectionHeader(title: 'Role Definitions', icon: Icons.vpn_key_rounded),
+                  SectionHeader(title: 'Role Definitions', icon: Icons.vpn_key_rounded, trailing: OnboardingHelpButton(tutorial: OnboardingTutorial.accessControl)),
                   const SizedBox(height: 16),
                   Wrap(
                     spacing: 14, runSpacing: 14,
@@ -126,11 +189,16 @@ class AccessScreen extends ConsumerWidget {
                   ),
                 ],
               ),
-              loading: () => const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator())),
-              error: (e, _) => Center(child: Padding(padding: const EdgeInsets.all(40), child: Text('Error: $e'))),
+              loading: () => const ScreenSkeleton(kpiCount: 2, showTable: false),
+              error: (e, _) => StateWidget(
+                type: StateType.error,
+                message: 'Failed to load access control data',
+                onRetry: () { refreshUsers(ref); refreshRoles(ref); },
+              ),
             ),
           ],
         ),
+      ),
       ),
     );
   }

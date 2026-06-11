@@ -15,7 +15,7 @@ class ResponsiveLayout extends ConsumerWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxWidth < 768) {
-          return _MobileLayout(sidebar: sidebar, child: child, ref: ref);
+          return _MobileLayout(sidebar: sidebar, child: child);
         }
         return _DesktopLayout(sidebar: sidebar, child: child);
       },
@@ -42,12 +42,11 @@ class _DesktopLayout extends StatelessWidget {
   }
 }
 
-class _MobileLayout extends StatelessWidget {
+class _MobileLayout extends ConsumerWidget {
   final Widget sidebar;
   final Widget child;
-  final WidgetRef ref;
 
-  const _MobileLayout({required this.sidebar, required this.child, required this.ref});
+  const _MobileLayout({required this.sidebar, required this.child});
 
   static const _bottomNavItems = [
     {'key': 'dashboard', 'icon': Icons.dashboard_rounded, 'label': 'Home'},
@@ -58,7 +57,7 @@ class _MobileLayout extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final currentPage = ref.watch(currentPageProvider);
 

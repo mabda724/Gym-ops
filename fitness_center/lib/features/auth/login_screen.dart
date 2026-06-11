@@ -59,8 +59,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
 
   Future<void> _login() async {
     final u = _usernameController.text.trim();
-    final p = _passwordController.text.trim();
-    if (u.isEmpty || p.isEmpty) {
+    final p = _passwordController.text;
+    if (u.isEmpty || u.length > 50 || p.isEmpty || p.length > 128) {
       setState(() => _error = 'Please fill in all fields');
       return;
     }
@@ -75,7 +75,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       }
     } catch (e) {
       setState(() { _error = 'Connection error. Please try again.'; _loading = false; });
-      debugPrint('Login error: $e');
     }
   }
 

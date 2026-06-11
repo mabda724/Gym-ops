@@ -5,6 +5,9 @@ import '../../core/config/theme.dart';
 import '../../core/providers.dart';
 import '../../core/widgets/kpi_card.dart';
 import '../../core/widgets/section_header.dart';
+import '../../core/widgets/responsive_builder.dart';
+import '../../core/widgets/onboarding_overlay.dart';
+import '../../core/config/onboarding_data.dart';
 
 class InsightsScreen extends ConsumerWidget {
   const InsightsScreen({super.key});
@@ -33,25 +36,43 @@ class InsightsScreen extends ConsumerWidget {
       ('Injury Risk', 74.8, AppColors.warm),
     ];
 
-    return Container(
-      color: bgColor,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
+    final isMobile = ResponsiveBuilder.isMobile(context);
+
+    return OnboardingOverlay(
+      tutorial: OnboardingTutorial.insights,
+      autoStart: true,
+      child: Container(
+        color: bgColor,
+        child: SingleChildScrollView(
+        padding: EdgeInsets.all(isMobile ? 16 : 28),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SectionHeader(title: 'AI Insights', icon: Icons.psychology_rounded),
+            SectionHeader(title: 'AI Insights', icon: Icons.psychology_rounded, trailing: OnboardingHelpButton(tutorial: OnboardingTutorial.insights)),
             const SizedBox(height: 24),
-            Row(
-              children: [
-                Expanded(child: KpiCard(title: 'Insights', value: '1,247', subtitle: 'this month', color: AppColors.accent, icon: Icons.lightbulb_rounded, gradient: AppColors.accentGradient)),
-                const SizedBox(width: 12),
-                Expanded(child: KpiCard(title: 'Actioned', value: '891', subtitle: '71.4%', color: AppColors.blue, icon: Icons.check_circle_rounded, gradient: AppColors.blueGradient)),
-                const SizedBox(width: 12),
-                Expanded(child: KpiCard(title: 'Saved', value: '38', subtitle: 'members retained', color: AppColors.purple, icon: Icons.save_rounded, gradient: AppColors.purpleGradient)),
-                const SizedBox(width: 12),
-                Expanded(child: KpiCard(title: 'Revenue', value: 'G\$250,000', subtitle: 'from AI', color: AppColors.warm, icon: Icons.attach_money_rounded, gradient: AppColors.warmGradient)),
-              ],
+            ResponsiveBuilder(
+              mobile: Column(
+                children: [
+                  KpiCard(title: 'Insights', value: '1,247', subtitle: 'this month', color: AppColors.accent, icon: Icons.lightbulb_rounded, gradient: AppColors.accentGradient),
+                  const SizedBox(height: 12),
+                  KpiCard(title: 'Actioned', value: '891', subtitle: '71.4%', color: AppColors.blue, icon: Icons.check_circle_rounded, gradient: AppColors.blueGradient),
+                  const SizedBox(height: 12),
+                  KpiCard(title: 'Saved', value: '38', subtitle: 'members retained', color: AppColors.purple, icon: Icons.save_rounded, gradient: AppColors.purpleGradient),
+                  const SizedBox(height: 12),
+                  KpiCard(title: 'Revenue', value: 'G\$250,000', subtitle: 'from AI', color: AppColors.warm, icon: Icons.attach_money_rounded, gradient: AppColors.warmGradient),
+                ],
+              ),
+              desktop: Row(
+                children: [
+                  Expanded(child: KpiCard(title: 'Insights', value: '1,247', subtitle: 'this month', color: AppColors.accent, icon: Icons.lightbulb_rounded, gradient: AppColors.accentGradient)),
+                  const SizedBox(width: 12),
+                  Expanded(child: KpiCard(title: 'Actioned', value: '891', subtitle: '71.4%', color: AppColors.blue, icon: Icons.check_circle_rounded, gradient: AppColors.blueGradient)),
+                  const SizedBox(width: 12),
+                  Expanded(child: KpiCard(title: 'Saved', value: '38', subtitle: 'members retained', color: AppColors.purple, icon: Icons.save_rounded, gradient: AppColors.purpleGradient)),
+                  const SizedBox(width: 12),
+                  Expanded(child: KpiCard(title: 'Revenue', value: 'G\$250,000', subtitle: 'from AI', color: AppColors.warm, icon: Icons.attach_money_rounded, gradient: AppColors.warmGradient)),
+                ],
+              ),
             ),
             const SizedBox(height: 28),
             SectionHeader(title: 'Active Insights', icon: Icons.auto_awesome_rounded),
@@ -135,6 +156,7 @@ class InsightsScreen extends ConsumerWidget {
             )),
           ],
         ),
+      ),
       ),
     );
   }

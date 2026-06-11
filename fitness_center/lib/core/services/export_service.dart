@@ -1,5 +1,14 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:cross_file/cross_file.dart';
+import 'package:csv/csv.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:syncfusion_flutter_xlsio/xlsio.dart' as xlsio;
 import '../config/constants.dart';
 
 class ExportService {
@@ -7,13 +16,23 @@ class ExportService {
   factory ExportService() => _instance;
   ExportService._();
 
-  void exportHtml(String title, List<String> headers, List<List<String>> rows, {String? subtitle}) {
+  /// Escapes HTML special characters to prevent XSS and malformed HTML.
+  static String _escapeHtml(String text) {
+    return text
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+  }
+
+  Future<void> exportHtml(String title, List<String> headers, List<List<String>> rows, {String? subtitle}) async {
     final now = DateTime.now();
     final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
 
     final htmlContent = StringBuffer()
       ..write('<!DOCTYPE html><html><head><meta charset="utf-8">')
-      ..write('<title>$title - FitnessCenter</title>')
+      ..write('<title>${_escapeHtml(title)} - FitnessCenter</title>')
       ..write('<style>')
       ..write('*{margin:0;padding:0;box-sizing:border-box}')
       ..write('body{font-family:"Segoe UI",Tahoma,sans-serif;background:#06080D;color:#F0F2F5;padding:40px}')
@@ -30,19 +49,19 @@ class ExportService {
       ..write('.footer{text-align:center;margin-top:24px;color:#6B7280;font-size:10px}')
       ..write('</style></head><body>')
       ..write('<div class="header">')
-      ..write('<h1>$title</h1>')
-      ..write('<p>${subtitle ?? "FitnessCenter v$appVersion"} &bull; Generated $dateStr</p>')
+      ..write('<h1>${_escapeHtml(title)}</h1>')
+      ..write('<p>${subtitle != null ? _escapeHtml(subtitle) : "FitnessCenter v$appVersion"} &bull; Generated $dateStr</p>')
       ..write('<div><span class="badge badge-green">$currencyCode</span><span class="badge badge-blue">${rows.length} records</span></div>')
       ..write('</div>')
       ..write('<table><thead><tr>');
     for (final h in headers) {
-      htmlContent.write('<th>$h</th>');
+      htmlContent.write('<th>${_escapeHtml(h)}</th>');
     }
     htmlContent.write('</tr></thead><tbody>');
     for (final row in rows) {
       htmlContent.write('<tr>');
       for (final cell in row) {
-        htmlContent.write('<td>$cell</td>');
+        htmlContent.write('<td>${_escapeHtml(cell)}</td>');
       }
       htmlContent.write('</tr>');
     }
@@ -50,21 +69,207 @@ class ExportService {
     htmlContent.write('<div class="footer">FitnessCenter v$appVersion &bull; $currencyCode</div>');
     htmlContent.write('</body></html>');
 
-    debugPrint('Export HTML: $title ($dateStr) - ${rows.length} rows');
+    final filename = '${title}_$dateStr.html';
+    await saveToFile(filename, htmlContent.toString(), 'text/html');
   }
 
-  void exportCsv(String title, List<String> headers, List<List<String>> rows) {
-    final buffer = StringBuffer();
-    buffer.writeln(headers.join(','));
-    for (final row in rows) {
-      buffer.writeln(row.map((cell) => '"$cell"').join(','));
-    }
+  Future<void> exportCsv(String title, List<String> headers, List<List<String>> rows) async {
+    final rowsWithHeader = [headers, ...rows];
+    final csvData = const ListToCsvConverter().convert(rowsWithHeader);
+    
     final now = DateTime.now();
     final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-    debugPrint('Export CSV: $title-$dateStr.csv - ${rows.length} rows');
+    final filename = '${title}_$dateStr.csv';
+    
+    await saveToFile(filename, csvData, 'text/csv');
   }
 
-  void saveToFile(String filename, String content, String mimeType) {
-    debugPrint('Save file: $filename ($mimeType) - ${content.length} chars');
+  Future<void> exportPdf(String title, List<String> headers, List<List<String>> rows, {String? subtitle}) async {
+    final pdf = pw.Document();
+    final now = DateTime.now();
+    final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
+    pdf.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(40),
+        build: (pw.Context context) {
+          return pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Header(
+                level: 0,
+                child: pw.Text(
+                  title,
+                  style: pw.TextStyle(
+                    fontSize: 24,
+                    fontWeight: pw.FontWeight.bold,
+                    color: PdfColor.fromInt(0xFF10B981),
+                  ),
+                ),
+              ),
+              pw.SizedBox(height: 8),
+              pw.Text(
+                '${subtitle ?? "FitnessCenter v$appVersion"} • Generated $dateStr',
+                style: pw.TextStyle(
+                  fontSize: 10,
+                  color: PdfColor.fromInt(0xFF9CA3AF),
+                ),
+              ),
+              pw.SizedBox(height: 8),
+              pw.Row(
+                children: [
+                  _buildPdfBadge('$currencyCode', PdfColor.fromInt(0xFF10B981)),
+                  pw.SizedBox(width: 8),
+                  _buildPdfBadge('${rows.length} records', PdfColor.fromInt(0xFF3B82F6)),
+                ],
+              ),
+              pw.SizedBox(height: 24),
+              pw.Table.fromTextArray(
+                context: context,
+                data: rows,
+                headers: headers,
+                headerStyle: pw.TextStyle(
+                  fontSize: 10,
+                  fontWeight: pw.FontWeight.bold,
+                  color: PdfColor.fromInt(0xFF000000),
+                ),
+                headerDecoration: pw.BoxDecoration(
+                  gradient: pw.LinearGradient(
+                    colors: [
+                      PdfColor.fromInt(0xFF34D399),
+                      PdfColor.fromInt(0xFF10B981),
+                    ],
+                  ),
+                ),
+                cellStyle: pw.TextStyle(fontSize: 10),
+                cellAlignments: {
+                  0: pw.Alignment.centerLeft,
+                },
+                cellPadding: const pw.EdgeInsets.all(8),
+                rowDecoration: pw.BoxDecoration(
+                  border: pw.Border.all(
+                    color: PdfColor.fromInt(0xFF252B36),
+                    width: 0.5,
+                  ),
+                ),
+              ),
+              pw.SizedBox(height: 24),
+              pw.Center(
+                child: pw.Text(
+                  'FitnessCenter v$appVersion • $currencyCode',
+                  style: pw.TextStyle(
+                    fontSize: 8,
+                    color: PdfColor.fromInt(0xFF6B7280),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    final filename = '${title}_$dateStr.pdf';
+    final bytes = await pdf.save();
+    await saveToFileBytes(filename, bytes, 'application/pdf');
+  }
+
+  pw.Widget _buildPdfBadge(String text, PdfColor color) {
+    return pw.Container(
+      padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      decoration: pw.BoxDecoration(
+        color: color,
+        borderRadius: pw.BorderRadius.circular(6),
+        border: pw.Border.all(color: color),
+      ),
+      child: pw.Text(
+        text,
+        style: pw.TextStyle(
+          fontSize: 8,
+          fontWeight: pw.FontWeight.bold,
+          color: PdfColors.white,
+        ),
+      ),
+    );
+  }
+
+  Future<void> exportExcel(String title, List<String> headers, List<List<String>> rows, {String? subtitle}) async {
+    final workbook = xlsio.Workbook();
+    final sheet = workbook.worksheets[0];
+    
+    // Set header style
+    final headerStyle = workbook.styles.add('headerStyle');
+    headerStyle.backColor = '#10B981';
+    headerStyle.fontColor = '#FFFFFF';
+    headerStyle.bold = true;
+    headerStyle.fontSize = 11;
+    headerStyle.hAlign = xlsio.HAlignType.left;
+    
+    // Set cell style
+    final cellStyle = workbook.styles.add('cellStyle');
+    cellStyle.fontSize = 10;
+    
+    // Write headers
+    for (var i = 0; i < headers.length; i++) {
+      final cell = sheet.getRangeByIndex(1, i + 1);
+      cell.setText(headers[i]);
+      cell.cellStyle = headerStyle;
+    }
+    
+    // Write data
+    for (var row = 0; row < rows.length; row++) {
+      for (var col = 0; col < rows[row].length; col++) {
+        final cell = sheet.getRangeByIndex(row + 2, col + 1);
+        cell.setText(rows[row][col]);
+        cell.cellStyle = cellStyle;
+      }
+    }
+    
+    final now = DateTime.now();
+    final dateStr = '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final filename = '${title}_$dateStr.xlsx';
+    
+    final bytes = workbook.saveAsStream();
+    workbook.dispose();
+    
+    await saveToFileBytes(filename, bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  }
+
+  Future<void> saveToFile(String filename, String content, String mimeType) async {
+    try {
+      if (kIsWeb) {
+        // For web, use share_plus which handles downloads
+        final bytes = Uint8List.fromList(content.codeUnits);
+        await Share.shareXFiles([XFile.fromData(bytes, name: filename, mimeType: mimeType)], text: 'Exported from FitnessCenter');
+      } else {
+        final directory = await getApplicationDocumentsDirectory();
+        final file = File('${directory.path}/$filename');
+        await file.writeAsString(content);
+        
+        // Share the file
+        await Share.shareXFiles([XFile(file.path)], text: 'Exported from FitnessCenter');
+      }
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  Future<void> saveToFileBytes(String filename, List<int> bytes, String mimeType) async {
+    try {
+      if (kIsWeb) {
+        // For web, use share_plus which handles downloads
+        await Share.shareXFiles([XFile.fromData(Uint8List.fromList(bytes), name: filename, mimeType: mimeType)], text: 'Exported from FitnessCenter');
+      } else {
+        final directory = await getApplicationDocumentsDirectory();
+        final file = File('${directory.path}/$filename');
+        await file.writeAsBytes(bytes);
+        
+        // Share the file
+        await Share.shareXFiles([XFile(file.path)], text: 'Exported from FitnessCenter');
+      }
+    } catch (e) {
+      rethrow;
+    }
   }
 }

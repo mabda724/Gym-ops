@@ -19,9 +19,13 @@ const List<Map<String, String>> navItems = [
   {'label': 'Coaches', 'key': 'coaches'},
   {'label': 'Schedule', 'key': 'schedule'},
   {'label': 'Purchases', 'key': 'purchases'},
+  {'label': 'POS', 'key': 'pos'},
+  {'label': 'Sessions', 'key': 'sessions'},
+  {'label': 'Branches', 'key': 'branches'},
   {'label': 'Analytics', 'key': 'analytics'},
   {'label': 'AI Insights', 'key': 'insights'},
   {'label': 'Users', 'key': 'users'},
+  {'label': 'Permissions', 'key': 'permissions'},
   {'label': 'License', 'key': 'licensing'},
   {'label': 'Access Control', 'key': 'access'},
   {'label': 'Security', 'key': 'security'},
@@ -30,9 +34,9 @@ const List<Map<String, String>> navItems = [
 
 const Map<String, List<String>> navSections = {
   'COMMAND': ['dashboard', 'members', 'subscriptions'],
-  'TRAINING': ['coaches', 'schedule', 'purchases'],
+  'TRAINING': ['coaches', 'schedule', 'purchases', 'pos', 'sessions'],
   'INTEL': ['analytics', 'insights'],
-  'SYSTEM': ['users', 'licensing', 'access', 'security', 'email'],
+  'SYSTEM': ['users', 'permissions', 'branches', 'licensing', 'access', 'security', 'email'],
 };
 
 const Set<String> adminNavKeys = {'licensing', 'access', 'email', 'users'};

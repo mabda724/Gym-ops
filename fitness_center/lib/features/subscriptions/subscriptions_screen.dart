@@ -6,8 +6,14 @@ import '../../core/config/theme.dart';
 import '../../core/config/constants.dart';
 import '../../core/providers.dart';
 import '../../core/models/models.dart';
+import '../../core/services/auth_service.dart';
 import '../../core/widgets/kpi_card.dart';
 import '../../core/widgets/section_header.dart';
+import '../../core/widgets/onboarding_overlay.dart';
+import '../../core/config/onboarding_data.dart';
+import '../../core/widgets/responsive_builder.dart';
+import '../../core/widgets/loading_skeleton.dart';
+import '../../core/widgets/state_widget.dart';
 
 class SubscriptionsScreen extends ConsumerStatefulWidget {
   const SubscriptionsScreen({super.key});
@@ -18,11 +24,16 @@ class SubscriptionsScreen extends ConsumerStatefulWidget {
 
 class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
   String _selectedBranch = 'All Branches';
+  final AuthService _authService = authService;
 
   @override
   Widget build(BuildContext context) {
+    final currentUser = ref.watch(currentUserProvider);
     final plansAsync = ref.watch(subscriptionsProvider);
     final isDark = ref.watch(isDarkProvider);
+    
+    // RBAC: Check if user can manage subscriptions
+    bool canManageSubscriptions = currentUser?.isAdmin == true || currentUser?.isSuperAdmin == true || currentUser?.isDeveloper == true;
     final bgColor = isDark ? AppColors.darkBg : AppColors.lightBg;
     final cardColor = isDark ? AppColors.darkSurface : AppColors.lightSurface;
     final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
@@ -31,19 +42,27 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
     final gradients = [AppColors.accentGradient, AppColors.blueGradient, AppColors.purpleGradient, AppColors.warmGradient, AppColors.accentGradient, AppColors.blueGradient];
     final borderColors = [AppColors.accent, AppColors.blue, AppColors.purple, AppColors.warm, AppColors.accent2, AppColors.red];
 
-    return Container(
-      color: bgColor,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SectionHeader(
-              title: 'Subscriptions',
-              icon: Icons.card_membership_rounded,
-              trailing: Row(children: [
-                _ActionChip(label: '+ Add Plan', icon: Icons.add_rounded, color: AppColors.accent, onTap: () => _showAddPlanDialog(context, ref)),
-                const SizedBox(width: 8),
+    final isMobile = ResponsiveBuilder.isMobile(context);
+
+    return OnboardingOverlay(
+      tutorial: OnboardingTutorial.subscriptions,
+      autoStart: true,
+      child: Container(
+        color: bgColor,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.all(ResponsiveBuilder.isMobile(context) ? 16 : 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SectionHeader(
+                title: 'Subscriptions',
+                icon: Icons.card_membership_rounded,
+                trailing: Row(children: [
+                  const OnboardingHelpButton(tutorial: OnboardingTutorial.subscriptions),
+                  if (canManageSubscriptions)
+                    _ActionChip(label: '+ Add Plan', icon: Icons.add_rounded, color: AppColors.accent, onTap: () => _showAddPlanDialog(context, ref)),
+                if (canManageSubscriptions)
+                  const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   decoration: BoxDecoration(
@@ -63,86 +82,97 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(child: KpiCard(title: 'Plans', value: '${plans.length}', subtitle: 'all tiers', color: AppColors.accent, icon: Icons.diamond_rounded, gradient: AppColors.accentGradient)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'Monthly', value: '$monthly', subtitle: 'recurring', color: AppColors.blue, icon: Icons.calendar_month_rounded, gradient: AppColors.blueGradient)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'Annual', value: '$annual', subtitle: 'yearly', color: AppColors.purple, icon: Icons.celebration_rounded, gradient: AppColors.purpleGradient)),
-                        const SizedBox(width: 12),
-                        Expanded(child: KpiCard(title: 'Pricing', value: currencyCode, subtitle: '$currencySymbol all amounts', color: AppColors.warm, icon: Icons.payments_rounded, gradient: AppColors.warmGradient)),
-                      ],
+                    ResponsiveBuilder(
+                      mobile: Column(
+                        children: [
+                          KpiCard(title: 'Plans', value: '${plans.length}', subtitle: 'all tiers', color: AppColors.accent, icon: Icons.diamond_rounded, gradient: AppColors.accentGradient),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Monthly', value: '$monthly', subtitle: 'recurring', color: AppColors.blue, icon: Icons.calendar_month_rounded, gradient: AppColors.blueGradient),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Annual', value: '$annual', subtitle: 'yearly', color: AppColors.purple, icon: Icons.celebration_rounded, gradient: AppColors.purpleGradient),
+                          const SizedBox(height: 12),
+                          KpiCard(title: 'Pricing', value: currencyCode, subtitle: '$currencySymbol all amounts', color: AppColors.warm, icon: Icons.payments_rounded, gradient: AppColors.warmGradient),
+                        ],
+                      ),
+                      tablet: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: KpiCard(title: 'Plans', value: '${plans.length}', subtitle: 'all tiers', color: AppColors.accent, icon: Icons.diamond_rounded, gradient: AppColors.accentGradient)),
+                              const SizedBox(width: 12),
+                              Expanded(child: KpiCard(title: 'Monthly', value: '$monthly', subtitle: 'recurring', color: AppColors.blue, icon: Icons.calendar_month_rounded, gradient: AppColors.blueGradient)),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(child: KpiCard(title: 'Annual', value: '$annual', subtitle: 'yearly', color: AppColors.purple, icon: Icons.celebration_rounded, gradient: AppColors.purpleGradient)),
+                              const SizedBox(width: 12),
+                              Expanded(child: KpiCard(title: 'Pricing', value: currencyCode, subtitle: '$currencySymbol all amounts', color: AppColors.warm, icon: Icons.payments_rounded, gradient: AppColors.warmGradient)),
+                            ],
+                          ),
+                        ],
+                      ),
+                      desktop: Row(
+                        children: [
+                          Expanded(child: KpiCard(title: 'Plans', value: '${plans.length}', subtitle: 'all tiers', color: AppColors.accent, icon: Icons.diamond_rounded, gradient: AppColors.accentGradient)),
+                          const SizedBox(width: 12),
+                          Expanded(child: KpiCard(title: 'Monthly', value: '$monthly', subtitle: 'recurring', color: AppColors.blue, icon: Icons.calendar_month_rounded, gradient: AppColors.blueGradient)),
+                          const SizedBox(width: 12),
+                          Expanded(child: KpiCard(title: 'Annual', value: '$annual', subtitle: 'yearly', color: AppColors.purple, icon: Icons.celebration_rounded, gradient: AppColors.purpleGradient)),
+                          const SizedBox(width: 12),
+                          Expanded(child: KpiCard(title: 'Pricing', value: currencyCode, subtitle: '$currencySymbol all amounts', color: AppColors.warm, icon: Icons.payments_rounded, gradient: AppColors.warmGradient)),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 28),
                     SectionHeader(title: 'Subscription Plans', icon: Icons.layers_rounded),
                     const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 14, runSpacing: 14,
-                      children: List.generate(plans.length, (i) {
-                        final plan = plans[i];
-                        final grad = gradients[i % gradients.length];
-                        final bdrClr = borderColors[i % borderColors.length];
-                        List<String> features = [];
-                        try {
-                          final parsed = jsonDecode(plan.features);
-                          if (parsed is List) features = parsed.map((e) => e.toString()).toList();
-                        } catch (_) {}
-                        return GestureDetector(
-                          onTap: () => _showEditPlanDialog(context, ref, plan),
-                          child: Container(
-                            width: 260,
-                            padding: const EdgeInsets.all(20),
-                            decoration: BoxDecoration(
-                              color: cardColor,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: bdrClr.withValues(alpha: 0.4), width: 1.5),
-                              boxShadow: [BoxShadow(color: bdrClr.withValues(alpha: 0.08), blurRadius: 12, offset: const Offset(0, 4))],
-                            ),
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Row(children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(gradient: grad, borderRadius: BorderRadius.circular(6)),
-                                  child: Text(plan.type.toUpperCase(), style: GoogleFonts.inter(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700, letterSpacing: 0.8)),
-                                ),
-                                const Spacer(),
-                                Icon(Icons.edit_rounded, size: 14, color: textColor3),
-                              ]),
-                              const SizedBox(height: 14),
-                              Text(plan.name, style: GoogleFonts.inter(color: textColor, fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: -0.3)),
-                              const SizedBox(height: 10),
-                              Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                                Text('G\$${plan.price.toStringAsFixed(0)}', style: GoogleFonts.inter(color: textColor, fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -0.5)),
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 4),
-                                  child: Text(plan.type == 'monthly' ? '/mo' : '/yr', style: GoogleFonts.inter(color: textColor3, fontSize: 12, fontWeight: FontWeight.w500)),
-                                ),
-                              ]),
-                              if (features.isNotEmpty) ...[
-                                const SizedBox(height: 14),
-                                ...features.map((f) => Padding(
-                                  padding: const EdgeInsets.only(bottom: 6),
-                                  child: Row(children: [
-                                    Icon(Icons.check_circle_rounded, size: 14, color: bdrClr),
-                                    const SizedBox(width: 6),
-                                    Expanded(child: Text(f, style: GoogleFonts.inter(color: textColor3, fontSize: 11))),
-                                  ]),
-                                )),
-                              ],
-                            ]),
-                          ),
-                        );
-                      }),
+                    ResponsiveBuilder(
+                      mobile: Column(
+                        children: List.generate(plans.length, (i) {
+                          final plan = plans[i];
+                          final grad = gradients[i % gradients.length];
+                          final bdrClr = borderColors[i % borderColors.length];
+                          List<String> features = [];
+                          try {
+                            final parsed = jsonDecode(plan.features);
+                            if (parsed is List) features = parsed.map((e) => e.toString()).toList();
+                          } catch (_) {}
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            child: _buildPlanCard(plan, grad, bdrClr, features, canManageSubscriptions, textColor, textColor3, borderColor, isDark, cardColor, context, ref),
+                          );
+                        }),
+                      ),
+                      desktop: Wrap(
+                        spacing: 20, runSpacing: 20,
+                        children: List.generate(plans.length, (i) {
+                          final plan = plans[i];
+                          final grad = gradients[i % gradients.length];
+                          final bdrClr = borderColors[i % borderColors.length];
+                          List<String> features = [];
+                          try {
+                            final parsed = jsonDecode(plan.features);
+                            if (parsed is List) features = parsed.map((e) => e.toString()).toList();
+                          } catch (_) {}
+                          return _buildPlanCard(plan, grad, bdrClr, features, canManageSubscriptions, textColor, textColor3, borderColor, isDark, cardColor, context, ref);
+                        }),
+                      ),
                     ),
                   ],
                 );
               },
-              loading: () => const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator())),
-              error: (e, _) => Center(child: Padding(padding: const EdgeInsets.all(40), child: Text('Error: $e'))),
+              loading: () => const ScreenSkeleton(kpiCount: 3),
+              error: (e, _) => StateWidget(
+                type: StateType.error,
+                message: 'Failed to load subscriptions',
+                onRetry: () => refreshSubscriptions(ref),
+              ),
             ),
           ],
         ),
+      ),
       ),
     );
   }
@@ -311,6 +341,89 @@ class _SubscriptionsScreenState extends ConsumerState<SubscriptionsScreen> {
       onChanged: onChanged, decoration: InputDecoration(labelText: label.toUpperCase()),
     ),
   );
+
+  Widget _buildPlanCard(dynamic plan, LinearGradient grad, Color bdrClr, List<String> features, bool canManageSubscriptions, Color textColor, Color textColor3, Color borderColor, bool isDark, Color cardColor, BuildContext context, WidgetRef ref) {
+    final isMobile = ResponsiveBuilder.isMobile(context);
+    return MouseRegion(
+      cursor: canManageSubscriptions ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      child: GestureDetector(
+        onTap: canManageSubscriptions ? () => _showEditPlanDialog(context, ref, plan) : null,
+        child: Container(
+          width: isMobile ? double.infinity : 280,
+          constraints: const BoxConstraints(minHeight: 380),
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: cardColor,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: bdrClr.withValues(alpha: 0.3), width: 1.5),
+            boxShadow: [
+              BoxShadow(color: bdrClr.withValues(alpha: 0.1), blurRadius: 20, offset: const Offset(0, 8)),
+              BoxShadow(color: bdrClr.withValues(alpha: 0.05), blurRadius: 40, offset: const Offset(0, 16)),
+            ],
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(gradient: grad, borderRadius: BorderRadius.circular(8), boxShadow: AppColors.glowShadowSm(bdrClr)),
+                child: Text(plan.type.toUpperCase(), style: GoogleFonts.inter(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 1)),
+              ),
+              const Spacer(),
+              if (canManageSubscriptions)
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(color: bdrClr.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
+                  child: Icon(Icons.edit_rounded, size: 16, color: bdrClr),
+                ),
+            ]),
+            const SizedBox(height: 20),
+            Text(plan.name, style: GoogleFonts.inter(color: textColor, fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -0.5)),
+            const SizedBox(height: 8),
+            Text('Perfect for ${plan.type == 'monthly' ? 'flexible' : 'committed'} members', style: GoogleFonts.inter(color: textColor3, fontSize: 12)),
+            const SizedBox(height: 24),
+            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              Text('G\$${plan.price.toStringAsFixed(0)}', style: GoogleFonts.inter(color: textColor, fontSize: 36, fontWeight: FontWeight.w800, letterSpacing: -1)),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6, left: 4),
+                child: Text(plan.type == 'monthly' ? '/mo' : '/yr', style: GoogleFonts.inter(color: textColor3, fontSize: 14, fontWeight: FontWeight.w600)),
+              ),
+            ]),
+            const SizedBox(height: 24),
+            Container(height: 1, color: borderColor),
+            const SizedBox(height: 20),
+            if (features.isNotEmpty) ...[
+              Text('Features', style: GoogleFonts.inter(color: textColor, fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 0.5)),
+              const SizedBox(height: 12),
+              ...features.map((f) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(children: [
+                  Container(
+                    width: 20, height: 20,
+                    decoration: BoxDecoration(color: bdrClr.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(6)),
+                    child: Icon(Icons.check_rounded, size: 14, color: bdrClr),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(f, style: GoogleFonts.inter(color: textColor3, fontSize: 12, height: 1.4))),
+                ]),
+              )),
+            ] else
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 20),
+                child: Center(child: Text('No features defined', style: GoogleFonts.inter(color: textColor3, fontSize: 12, fontStyle: FontStyle.italic))),
+              ),
+            const Spacer(),
+            if (canManageSubscriptions)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                decoration: BoxDecoration(gradient: grad, borderRadius: BorderRadius.circular(12), boxShadow: AppColors.glowShadowSm(bdrClr)),
+                child: Center(child: Text('Edit Plan', style: GoogleFonts.inter(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 0.5))),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
 }
 
 class _ActionChip extends StatefulWidget {
